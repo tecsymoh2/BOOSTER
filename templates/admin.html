@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Admin — {{ site }}</title>
+<style>{% include "_style.html" %}
+body{padding-bottom:40px}.top{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:14px 0;flex-wrap:wrap}
+.tabs{display:flex;gap:6px;margin-bottom:16px;overflow:auto}.tabs button{flex:none}
+.stats{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-bottom:16px}
+.stat small{color:var(--mute);display:block}.stat strong{font-size:22px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.row>*{flex:1 1 150px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}th{color:var(--mute);font-size:12px;text-transform:uppercase}
+tr.click{cursor:pointer}tr.click:hover{background:var(--bg)}.scroll{overflow-x:auto}
+.hide{display:none!important}.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.sheet{max-width:560px}.sw{display:flex;gap:10px;align-items:center}.sw input{width:20px;height:20px}
+</style></head><body>
+<div class="wrap">
+<div id="login" class="hide" style="max-width:380px;margin:12vh auto 0">
+  <div class="card"><h2 style="margin-top:0">Admin sign in</h2>
+    <label for="u">Username</label><input id="u" autocomplete="username">
+    <label for="p">Password</label><input id="p" type="password" autocomplete="current-password">
+    <div class="msg err" id="lerr"></div>
+    <button class="btn block" id="lbtn" style="margin-top:12px">Sign in</button></div>
+</div>
+
+<div id="app" class="hide">
+  <div class="top"><div class="logo">{{ site }}<b>.</b> <span class="mute" style="font-weight:500;font-size:14px">admin</span></div>
+    <div class="row" style="flex:none"><span class="badge" id="wallet">Wallet …</span><button class="btn ghost sm" id="logout">Sign out</button></div></div>
+  <div class="tabs">
+    <button class="btn sm" data-tab="ov">Overview</button><button class="btn ghost sm" data-tab="or">Orders</button>
+    <button class="btn ghost sm" data-tab="sv">Services</button><button class="btn ghost sm" data-tab="st">Settings</button>
+  </div>
+
+  <section id="t-ov">
+    <div class="stats" id="stats"></div>
+    <div class="card"><strong>Orders by status</strong><div id="counts" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"></div></div>
+    <p class="mute" style="font-size:13px">Revenue counts paid orders (excluding refunded) from the latest 5,000 orders.</p>
+  </section>
+
+  <section id="t-or" class="hide">
+    <div class="row" style="margin-bottom:12px">
+      <input id="oq" placeholder="Search ID, phone, receipt…">
+      <select id="os"><option value="">All statuses</option></select>
+      <a class="btn ghost sm" href="/admin/api/export.csv">Export CSV</a>
+    </div>
+    <div class="card scroll"><table><thead><tr><th>ID</th><th>Service</th><th>Qty</th><th>KES</th><th>Status</th><th>When</th></tr></thead><tbody id="orows"></tbody></table></div>
+    <div class="row" style="margin-top:12px"><button class="btn ghost sm" id="prev">← Newer</button><button class="btn ghost sm" id="next">Older →</button></div>
+  </section>
+
+  <section id="t-sv" class="hide">
+    <div class="row" style="margin-bottom:12px"><input id="sq" placeholder="Search services…"></div>
+    <div class="card scroll"><table><thead><tr><th>ID</th><th>Name</th><th>Cost</th><th>Price</th><th>Shown</th></tr></thead><tbody id="srows"></tbody></table></div>
+    <div class="row" style="margin-top:12px"><button class="btn ghost sm" id="smore">Show more</button></div>
+  </section>
+
+  <section id="t-st" class="hide"><div class="card">
+    <label style="margin-top:0" for="mk">Markup on supplier price (%)</label><input id="mk" type="number" min="0" step="1">
+    <label for="an">Announcement banner (leave empty for none)</label><input id="an" maxlength="300">
+    <label class="sw" style="margin-top:14px"><input type="checkbox" id="mt"><span>Maintenance mode (blocks new orders)</span></label>
+    <div class="msg ok" id="sok"></div><div class="msg err" id="serr"></div>
+    <button class="btn" id="ssave" style="margin-top:12px">Save settings</button>
+    <p class="mute" style="font-size:13px">Hide or show individual services from the Services tab.</p>
+  </div></section>
+</div>
+</div>
+
+<div class="modal" id="dm"><div class="sheet"><button class="x" data-close>&times;</button><div id="dbody"></div></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s);
+const ST=['awaiting_payment','payment_failed','payment_review','paid','paid_unfulfilled','processing','completed','partial','canceled','refunded'];
+function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';setTimeout(()=>e.style.display='none',2600)}
+async function api(u,body){
+  const o=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'fetch'},body:JSON.stringify(body)};
+  const r=await fetch(u,o);const d=await r.json().catch(()=>({}));
+  if(r.status===401&&u!=='/admin/login'){showLogin();throw new Error('auth')}
+  return {ok:r.ok,d};
+}
+function showLogin(){$('#app').classList.add('hide');$('#login').classList.remove('hide')}
+async function boot(){
+  const r=await fetch('/admin/api/me');
+  if(!r.ok)return showLogin();
+  $('#login').classList.add('hide');$('#app').classList.remove('hide');loadOverview();
+}
+$('#lbtn').onclick=async()=>{
+  const {ok,d}=await api('/admin/login',{username:$('#u').value,password:$('#p').value});
+  if(!ok)return $('#lerr').textContent=d.error||'Failed';
+  $('#p').value='';boot();
+};
+$('#p').addEventListener('keydown',e=>{if(e.key==='Enter')$('#lbtn').click()});
+$('#logout').onclick=async()=>{await api('/admin/logout',{});showLogin()};
+
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('[data-tab]').forEach(x=>x.className='btn ghost sm');b.className='btn sm';
+  ['ov','or','sv','st'].forEach(t=>$('#t-'+t).classList.toggle('hide',t!==b.dataset.tab));
+  ({ov:loadOverview,or:()=>{page=0;loadOrders()},sv:loadServices,st:loadSettings})[b.dataset.tab]();
+});
+const kes=n=>'KES '+Number(n||0).toLocaleString();
+const pretty=s=>s.replace(/_/g,' ');
+
+async function loadOverview(){
+  const {d}=await api('/admin/api/summary');if(!d.ok)return;
+  const w=d.wallet||{};$('#wallet').textContent='Orbit wallet: '+(w.balance!==undefined?w.balance+' '+(w.currency||''):'n/a');
+  const s=$('#stats');s.textContent='';
+  [['Revenue today',kes(d.revenue.today)],['Last 7 days',kes(d.revenue.week)],['All time',kes(d.revenue.all)],
+   ['Needs attention',(d.counts.paid_unfulfilled||0)+(d.counts.payment_review||0)]].forEach(([k,v])=>{
+    const c=el('div','card stat');c.appendChild(el('small',null,k));c.appendChild(el('strong',null,v));s.appendChild(c)});
+  const c=$('#counts');c.textContent='';
+  Object.entries(d.counts).forEach(([k,v])=>c.appendChild(el('span','badge b-'+k,pretty(k)+': '+v)));
+}
+
+let page=0;
+ST.forEach(s=>{const o=el('option',null,pretty(s));o.value=s;$('#os').appendChild(o)});
+async function loadOrders(){
+  const q=encodeURIComponent($('#oq').value.trim()),st=$('#os').value;
+  const {d}=await api(`/admin/api/orders?page=${page}&status=${st}&q=${q}`);if(!d.ok)return;
+  const tb=$('#orows');tb.textContent='';
+  d.orders.forEach(o=>{
+    const tr=el('tr','click');
+    [o.public_id,(o.service_name||o.service_id).slice(0,40),o.quantity,o.amount].forEach(v=>tr.appendChild(el('td',null,v)));
+    const td=el('td');td.appendChild(el('span','badge b-'+o.status,pretty(o.status)));tr.appendChild(td);
+    tr.appendChild(el('td',null,new Date(o.created_at).toLocaleString([], {dateStyle:'short',timeStyle:'short'})));
+    tr.onclick=()=>detail(o);tb.appendChild(tr);
+  });
+  if(!d.orders.length){const tr=el('tr');const td=el('td','mute','No orders');td.colSpan=6;tr.appendChild(td);tb.appendChild(tr)}
+  $('#prev').disabled=page===0;$('#next').disabled=!d.more;
+}
+$('#prev').onclick=()=>{page--;loadOrders()};$('#next').onclick=()=>{page++;loadOrders()};
+let qt;$('#oq').oninput=()=>{clearTimeout(qt);qt=setTimeout(()=>{page=0;loadOrders()},400)};$('#os').onchange=()=>{page=0;loadOrders()};
+
+function detail(o){
+  const b=$('#dbody');b.textContent='';
+  b.appendChild(el('h3',null,'Order '+o.public_id));
+  const dl=el('dl','kv');
+  [['Status',pretty(o.status)],['Service',o.service_id+' · '+o.service_name],['Quantity',o.quantity],['Amount',kes(o.amount)],['Phone',o.phone],
+   ['Link',o.link],['Receipt',o.receipt||'—'],['Pay message',o.pay_message||'—'],['Supplier order',o.orbit_order||'—'],
+   ['Supplier status',(o.orbit_status||'—')+(o.remains!=null?' · remains '+o.remains:'')],['Supplier error',o.orbit_error||'—'],
+   ['Placed',new Date(o.created_at).toLocaleString()],['Notes',o.notes||'—']].forEach(([k,v])=>{dl.appendChild(el('dt',null,k));dl.appendChild(el('dd',null,v))});
+  b.appendChild(dl);
+  const a=el('div','acts');
+  const act=async(action,value,msg)=>{
+    const {ok,d}=await api(`/admin/api/orders/${o.id}/action`,{action,value});
+    if(!ok)return toast(d.error||'Failed');toast(msg||'Done');detail(d.order);loadOrders();loadOverview();
+  };
+  const btn=(t,f,c)=>{const x=el('button','btn sm '+(c||'ghost'),t);x.onclick=f;a.appendChild(x)};
+  btn('Re-check payment',()=>act('check_payment'));
+  btn('Refresh from supplier',()=>act('refresh'));
+  if(['paid','paid_unfulfilled'].includes(o.status)&&!o.orbit_order)btn('Retry placing order',()=>act('retry'),'');
+  if(o.orbit_order)btn('Request supplier cancel',()=>{if(confirm('Request cancellation at the supplier?'))act('cancel')},'danger');
+  b.appendChild(a);
+  b.appendChild(el('label',null,'Set status'));
+  const sel=el('select');ST.forEach(s=>{const op=el('option',null,pretty(s));op.value=s;if(s===o.status)op.selected=true;sel.appendChild(op)});
+  sel.onchange=()=>{if(confirm('Change status to '+pretty(sel.value)+'?'))act('status',sel.value);else sel.value=o.status};b.appendChild(sel);
+  b.appendChild(el('label',null,'Internal note'));
+  const ta=el('textarea');ta.rows=3;ta.value=o.notes||'';b.appendChild(ta);
+  const sv=el('button','btn sm','Save note');sv.style.marginTop='8px';sv.onclick=()=>act('note',ta.value,'Note saved');b.appendChild(sv);
+  $('#dm').classList.add('open');
+}
+$('#dm').addEventListener('click',e=>{if(e.target.id==='dm'||e.target.hasAttribute('data-close'))$('#dm').classList.remove('open')});
+
+let SV=[],svShown=50;
+async function loadServices(){const {d}=await api('/admin/api/services');SV=d.services||[];svShown=50;renderSv()}
+function renderSv(){
+  const q=$('#sq').value.toLowerCase(),tb=$('#srows');tb.textContent='';
+  const f=SV.filter(s=>!q||(s.name+' '+s.category+' '+s.id).toLowerCase().includes(q));
+  f.slice(0,svShown).forEach(s=>{
+    const tr=el('tr');[s.id,s.name.slice(0,60),s.cost.toFixed(2),s.price.toFixed(2)].forEach(v=>tr.appendChild(el('td',null,v)));
+    const td=el('td'),cb=el('input');cb.type='checkbox';cb.checked=!s.hidden;cb.style.width='20px';
+    cb.onchange=async()=>{s.hidden=!cb.checked;await saveHidden()};td.appendChild(cb);tr.appendChild(td);tb.appendChild(tr);
+  });
+  $('#smore').classList.toggle('hide',f.length<=svShown);
+}
+async function saveHidden(){
+  const cur=(await api('/admin/api/settings')).d.settings;
+  const {ok,d}=await api('/admin/api/settings',{markup:cur.markup,announcement:cur.announcement,maintenance:cur.maintenance==='1',
+    hidden:SV.filter(s=>s.hidden).map(s=>s.id).join(',')});
+  toast(ok?'Saved':(d.error||'Failed'));
+}
+$('#sq').oninput=()=>{svShown=50;renderSv()};$('#smore').onclick=()=>{svShown+=50;renderSv()};
+
+let hiddenCache='';
+async function loadSettings(){
+  const {d}=await api('/admin/api/settings');const s=d.settings;
+  $('#mk').value=s.markup;$('#an').value=s.announcement;$('#mt').checked=s.maintenance==='1';hiddenCache=s.hidden;
+}
+$('#ssave').onclick=async()=>{
+  $('#sok').textContent='';$('#serr').textContent='';
+  const {ok,d}=await api('/admin/api/settings',{markup:$('#mk').value,announcement:$('#an').value,maintenance:$('#mt').checked,hidden:hiddenCache});
+  if(ok)$('#sok').textContent='Saved. Prices update on the site within about 20 seconds.';else $('#serr').textContent=d.error||'Failed';
+};
+boot();
+</script>
+</body></html>

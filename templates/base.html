@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}{{ site }} — Fast social media boosts, pay with M-Pesa{% endblock %}</title>
+<meta name="description" content="Order social media growth services in seconds. No sign-up, pay securely with M-Pesa STK push.">
+<meta name="theme-color" content="#0b3d2e">
+<style>{% include "_style.html" %}</style>
+</head>
+<body>
+{% block body %}{% endblock %}
+
+<button class="fab" id="fab" aria-label="Support">💬</button>
+<div class="modal" id="supportModal">
+  <div class="sheet">
+    <button class="x" data-close>&times;</button>
+    <h3>Contact support</h3>
+    <p class="mute" style="margin:0">Fill this in and we'll open WhatsApp with your message ready to send.</p>
+    <label for="sSubject">Subject</label>
+    <input id="sSubject" maxlength="80" placeholder="e.g. Order not delivered">
+    <label for="sOrder">Order ID (optional)</label>
+    <input id="sOrder" maxlength="12" placeholder="e.g. AB12CD34">
+    <label for="sMsg">Message</label>
+    <textarea id="sMsg" rows="4" maxlength="800" placeholder="Tell us how we can help"></textarea>
+    <div class="msg err" id="sErr"></div>
+    <button class="btn block" id="sSend" style="margin-top:12px;background:#25d366;color:#fff">Send on WhatsApp</button>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const $=s=>document.querySelector(s);
+function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';setTimeout(()=>e.style.display='none',2600)}
+document.querySelectorAll('.modal').forEach(m=>{m.addEventListener('click',e=>{if(e.target===m||e.target.hasAttribute('data-close'))m.classList.remove('open')})});
+$('#fab').onclick=()=>$('#supportModal').classList.add('open');
+document.querySelectorAll('[data-support]').forEach(b=>b.onclick=()=>$('#supportModal').classList.add('open'));
+$('#sSend').onclick=()=>{
+  const s=$('#sSubject').value.trim(),m=$('#sMsg').value.trim(),o=$('#sOrder').value.trim();
+  if(!s||!m){$('#sErr').textContent='Please enter a subject and a message.';return}
+  $('#sErr').textContent='';
+  const text='*'+s+'*'+(o?'\nOrder ID: '+o:'')+'\n\n'+m;
+  window.open('https://wa.me/{{ whatsapp }}?text='+encodeURIComponent(text),'_blank','noopener');
+};
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

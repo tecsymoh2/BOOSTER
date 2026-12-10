@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block body %}
+{% include "_nav.html" %}
+<header class="hero"><div class="wrap">
+  <span class="pill">⚡ Fast delivery</span><span class="pill">🔒 No sign-up</span><span class="pill">📱 Pay with M-Pesa</span>
+  <h1>Grow your socials.<br><em>Pay in seconds.</em></h1>
+  <p>Pick a service, paste your link, and confirm the M-Pesa prompt on your phone. No account, no passwords needed.</p>
+  <a class="btn" href="#services">Browse services ↓</a>
+</div></header>
+
+<main class="wrap">
+<section class="section" id="services">
+  <h2>Choose a service</h2>
+  <p class="sub">Prices are in KES. Tap a service to order.</p>
+  <div class="tools">
+    <input id="search" placeholder="Search e.g. WhatsApp, Instagram, TikTok…" aria-label="Search services">
+    <select id="cat" aria-label="Category"><option value="">All categories</option></select>
+  </div>
+  <div id="list" class="list"><div class="center"><div class="spin"></div><div class="mute">Loading services…</div></div></div>
+  <div class="center"><button class="btn ghost" id="more" style="display:none">Show more</button></div>
+</section>
+
+<section class="section">
+  <h2>How it works</h2><p class="sub">Three quick steps.</p>
+  <div class="grid3">
+    <div class="card step"><b>1</b><strong>Pick a service</strong><p class="mute">Search or filter, then tap the service you want.</p></div>
+    <div class="card step"><b>2</b><strong>Add link &amp; pay</strong><p class="mute">Paste your public link, accept the terms, enter your M-Pesa number.</p></div>
+    <div class="card step"><b>3</b><strong>Get your order</strong><p class="mute">Enter your PIN on the prompt. We start right after payment is confirmed.</p></div>
+  </div>
+</section>
+
+<section class="section">
+  <h2>Questions</h2>
+  <details><summary>Do I need an account?</summary><p>No. Just choose a service and pay with M-Pesa. Keep your Order ID to track progress.</p></details>
+  <details><summary>Is my profile safe?</summary><p>We never ask for your password. Your profile or post must be public so the service can reach it.</p></details>
+  <details><summary>How long does delivery take?</summary><p>Most orders start within minutes. Speed varies by service and is not guaranteed. See our Terms.</p></details>
+  <details><summary>I paid but nothing happened</summary><p>Open Track order with your Order ID, or tap the chat button and send us the ID and your M-Pesa receipt.</p></details>
+</section>
+</main>
+{% include "_footer.html" %}
+
+<div class="modal" id="orderModal"><div class="sheet">
+  <button class="x" data-close>&times;</button>
+  <div id="v1">
+    <h3 id="oName">Order</h3>
+    <div class="mute" id="oInfo" style="font-size:13px"></div>
+    <label for="oLink">Link (public profile or post)</label>
+    <input id="oLink" type="url" inputmode="url" placeholder="https://…">
+    <label for="oQty">Quantity</label>
+    <input id="oQty" type="number" inputmode="numeric" min="1">
+    <div class="total"><span>Total</span><span id="oTotal">KES 0</span></div>
+    <label for="oPhone">M-Pesa number</label>
+    <input id="oPhone" type="tel" inputmode="tel" placeholder="07XX XXX XXX" autocomplete="tel">
+    <label class="check"><input type="checkbox" id="oAccept"><span>I accept the <a href="/terms" target="_blank">Terms</a> and <a href="/privacy" target="_blank">Privacy Policy</a>, and I agree to pay via M-Pesa.</span></label>
+    <div class="msg err" id="oErr"></div>
+    <button class="btn block" id="oPay">Pay with M-Pesa</button>
+  </div>
+  <div id="v2" style="display:none" class="center">
+    <div class="spin"></div>
+    <h3>Check your phone</h3>
+    <p class="mute">Enter your M-Pesa PIN on the prompt to pay <strong id="wAmt"></strong>.<br>Order ID: <strong id="wId"></strong></p>
+    <p class="mute" style="font-size:13px">Don't see it? Make sure your phone is on and unlocked.</p>
+  </div>
+  <div id="v3" style="display:none" class="center"></div>
+</div></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let ALL=[],shown=30,cur=null,timer=null;
+const kes=n=>'KES '+Number(n).toLocaleString('en-KE',{maximumFractionDigits:2});
+async function j(u,o){const r=await fetch(u,o);const d=await r.json().catch(()=>({}));return{ok:r.ok,d}}
+function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+
+j('/api/config').then(({d})=>{
+  if(d.announcement){const b=$('#banner');b.textContent=d.announcement;b.style.display='block'}
+  if(d.maintenance){const b=$('#banner');b.textContent='The store is temporarily closed. You can browse but cannot order right now.';b.style.display='block'}
+});
+j('/api/services').then(({ok,d})=>{
+  if(!ok){$('#list').textContent='Services are temporarily unavailable. Please refresh in a moment.';return}
+  ALL=d.services;
+  const cats=[...new Set(ALL.map(s=>s.category))].sort();
+  cats.forEach(c=>{const o=el('option',null,c);o.value=c;$('#cat').appendChild(o)});
+  render();
+});
+function filtered(){
+  const q=$('#search').value.toLowerCase().trim(),c=$('#cat').value;
+  return ALL.filter(s=>(!c||s.category===c)&&(!q||(s.name+' '+s.category).toLowerCase().includes(q)));
+}
+function render(){
+  const f=filtered(),box=$('#list');box.textContent='';
+  if(!f.length){box.appendChild(el('div','center mute','No services match your search.'));$('#more').style.display='none';return}
+  f.slice(0,shown).forEach(s=>{
+    const row=el('div','card svc');
+    const l=el('div');l.appendChild(el('div','n',s.name));l.appendChild(el('div','m',s.category+' · Min '+s.min.toLocaleString()+' · Max '+s.max.toLocaleString()));
+    const p=el('div','p');p.appendChild(document.createTextNode(kes(s.price*1)));p.appendChild(el('small',null,'per 1000'));
+    const b=el('button','btn sm','Order');b.onclick=()=>openOrder(s);
+    const r=el('div');r.style.cssText='display:flex;gap:12px;align-items:center';r.appendChild(p);r.appendChild(b);
+    row.appendChild(l);row.appendChild(r);box.appendChild(row);
+  });
+  $('#more').style.display=f.length>shown?'inline-flex':'none';
+}
+$('#search').oninput=()=>{shown=30;render()};$('#cat').onchange=()=>{shown=30;render()};
+$('#more').onclick=()=>{shown+=30;render()};
+
+function openOrder(s){
+  cur=s;$('#oName').textContent=s.name;
+  $('#oInfo').textContent=kes(s.price)+' per 1000 · Min '+s.min.toLocaleString()+' · Max '+s.max.toLocaleString();
+  $('#oQty').min=s.min;$('#oQty').max=s.max;$('#oQty').value=s.min;
+  $('#oErr').textContent='';$('#oAccept').checked=false;
+  show('v1');total();$('#orderModal').classList.add('open');
+}
+function show(v){['v1','v2','v3'].forEach(x=>$('#'+x).style.display=x===v?'block':'none')}
+function total(){const q=Number($('#oQty').value)||0;$('#oTotal').textContent=cur?kes(Math.max(Math.ceil(cur.price/1000*q),1)):'KES 0'}
+$('#oQty').oninput=total;
+$('#orderModal').addEventListener('click',e=>{if(e.target.id==='orderModal'||e.target.hasAttribute('data-close')){clearTimeout(timer)}});
+
+$('#oPay').onclick=async()=>{
+  const q=Number($('#oQty').value),link=$('#oLink').value.trim(),phone=$('#oPhone').value.trim();
+  const e=$('#oErr');e.textContent='';
+  if(!/^https?:\/\/\S{4,}/.test(link))return e.textContent='Enter a valid link starting with https://';
+  if(!q||q<cur.min||q>cur.max)return e.textContent='Quantity must be between '+cur.min+' and '+cur.max+'.';
+  if(!/^(?:\+?254|0)[17]\d{8}$/.test(phone.replace(/[\s-]/g,'')))return e.textContent='Enter a valid M-Pesa number, e.g. 0712345678.';
+  if(!$('#oAccept').checked)return e.textContent='Please accept the Terms and Privacy Policy.';
+  $('#oPay').disabled=true;$('#oPay').textContent='Sending prompt…';
+  const {ok,d}=await j('/api/checkout',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({service:cur.id,link,quantity:q,phone,accepted:true})});
+  $('#oPay').disabled=false;$('#oPay').textContent='Pay with M-Pesa';
+  if(!ok)return e.textContent=d.error||'Something went wrong. Please try again.';
+  saveRecent(d.public_id,cur.name);
+  $('#wAmt').textContent=kes(d.amount);$('#wId').textContent=d.public_id;show('v2');poll(d.public_id,0);
+};
+function saveRecent(id,name){try{const a=JSON.parse(localStorage.getItem('recent')||'[]').filter(x=>x.id!==id);a.unshift({id,name,t:Date.now()});localStorage.setItem('recent',JSON.stringify(a.slice(0,10)))}catch(e){}}
+async function poll(id,n){
+  const {ok,d}=await j('/api/order/'+id);const o=d.order;
+  if(ok&&o){
+    if(o.status==='awaiting_payment'){ if(n<60){timer=setTimeout(()=>poll(id,n+1),3000);return} return done(id,'wait') }
+    if(o.status==='payment_failed')return done(id,'fail',o.message);
+    return done(id,'ok');
+  }
+  if(n<60)timer=setTimeout(()=>poll(id,n+1),3000);else done(id,'wait');
+}
+function done(id,kind,msg){
+  const v=$('#v3');v.textContent='';show('v3');
+  const icon={ok:'✅',fail:'❌',wait:'⏳'}[kind];
+  v.appendChild(el('div','big',icon));
+  v.appendChild(el('h3',null,{ok:'Payment received!',fail:'Payment not completed',wait:'Still waiting…'}[kind]));
+  v.appendChild(el('p','mute',{ok:'Your order is being processed. Order ID: '+id,
+    fail:(msg||'The payment was cancelled or failed.')+' You have not been charged for a completed order.',
+    wait:'We have not received confirmation yet. If you entered your PIN, check Track order in a minute. Order ID: '+id}[kind]));
+  const b=el('a','btn block',kind==='fail'?'Try again':'Track order');b.href=kind==='fail'?'#services':'/track/'+id;
+  if(kind==='fail')b.onclick=()=>$('#orderModal').classList.remove('open');
+  v.appendChild(b);
+}
+</script>
+{% endblock %}

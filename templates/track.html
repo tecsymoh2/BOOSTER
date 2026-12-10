@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Track order — {{ site }}{% endblock %}
+{% block body %}
+{% include "_nav.html" %}
+<main class="wrap section" style="max-width:600px">
+  <h2>Track your order</h2><p class="sub">Enter the Order ID you received after paying.</p>
+  <div class="card">
+    <label for="tid" style="margin-top:0">Order ID</label>
+    <input id="tid" maxlength="8" placeholder="e.g. AB12CD34" value="{{ pid }}" style="text-transform:uppercase">
+    <button class="btn block" id="go" style="margin-top:12px">Check status</button>
+    <div class="msg err" id="terr"></div>
+  </div>
+  <div id="res" style="margin-top:16px"></div>
+  <div id="recent" style="margin-top:22px"></div>
+</main>
+{% include "_footer.html" %}
+{% endblock %}
+{% block scripts %}
+<script>
+const LABEL={awaiting_payment:['Waiting for payment',1],payment_failed:['Payment failed',0],payment_review:['Payment under review',1],
+ paid:['Payment received',2],paid_unfulfilled:['Payment received, starting soon',2],processing:['In progress',3],completed:['Completed',4],
+ partial:['Partially completed',4],canceled:['Cancelled',0],refunded:['Refunded',0]};
+function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+let t=null;
+async function load(id){
+  clearTimeout(t);$('#terr').textContent='';
+  const r=await fetch('/api/order/'+encodeURIComponent(id));const d=await r.json().catch(()=>({}));
+  const box=$('#res');box.textContent='';
+  if(!r.ok){$('#terr').textContent=d.error||'Order not found.';return}
+  const o=d.order,[lab,step]=LABEL[o.status]||[o.status,1];
+  const c=el('div','card');
+  const h=el('div');h.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:8px';
+  h.appendChild(el('strong',null,'Order '+o.public_id));const b=el('span','badge b-'+o.status,lab);h.appendChild(b);c.appendChild(h);
+  const tl=el('div','tl');for(let i=1;i<=4;i++)tl.appendChild(el('i',i<=step?'on':''));c.appendChild(tl);
+  const dl=el('dl','kv');
+  [['Service',o.service],['Quantity',Number(o.quantity).toLocaleString()],['Amount','KES '+o.amount.toLocaleString()],['Link',o.link],
+   ['M-Pesa',o.phone],['Receipt',o.receipt||'—'],['Placed',new Date(o.created_at).toLocaleString()]].forEach(([k,v])=>{dl.appendChild(el('dt',null,k));dl.appendChild(el('dd',null,v))});
+  c.appendChild(dl);
+  if(o.message)c.appendChild(el('p','msg err',o.message));
+  if(o.status==='paid_unfulfilled')c.appendChild(el('p','msg mute','Your payment is safe. We are starting your order manually. Contact support if it takes over an hour.'));
+  box.appendChild(c);
+  if(['awaiting_payment','paid','processing'].includes(o.status))t=setTimeout(()=>load(id),8000);
+}
+$('#go').onclick=()=>{const v=$('#tid').value.trim().toUpperCase();if(v)load(v)};
+$('#tid').addEventListener('keydown',e=>{if(e.key==='Enter')$('#go').click()});
+if($('#tid').value)load($('#tid').value);
+try{const a=JSON.parse(localStorage.getItem('recent')||'[]');if(a.length){const r=$('#recent');r.appendChild(el('strong',null,'Your recent orders on this device'));
+  a.forEach(x=>{const row=el('a','card',x.id+' · '+x.name);row.href='/track/'+x.id;row.style.cssText='display:block;margin-top:8px;padding:12px 14px';r.appendChild(row)})}}catch(e){}
+</script>
+{% endblock %}
