@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit Growth Dashboard</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--text:#14171a;--mute:#6b7280;--line:#e5e7eb;--accent:#4f46e5;--bad:#dc2626;--ok:#16a34a}
+  @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b21;--text:#eceff4;--mute:#9aa3b2;--line:#2a2f38;--accent:#818cf8}}
+  *{box-sizing:border-box}
+  body{margin:0;font:15px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--text);padding:16px;max-width:640px;margin-inline:auto}
+  h1{font-size:20px;margin:0 0 12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+  h2{font-size:15px;margin:0 0 10px}
+  label{display:block;font-size:13px;color:var(--mute);margin:8px 0 4px}
+  input,select,button{width:100%;font:inherit;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text)}
+  button{background:var(--accent);color:#fff;border:0;margin-top:10px;font-weight:600;cursor:pointer}
+  button.ghost{background:transparent;color:var(--mute);border:1px solid var(--line)}
+  button:disabled{opacity:.5}
+  .row{display:flex;gap:8px}.row>*{flex:1}
+  .big{font-size:26px;font-weight:700}
+  .msg{margin-top:8px;font-size:13px;white-space:pre-wrap;word-break:break-word}
+  .bad{color:var(--bad)}.ok{color:var(--ok)}.mute{color:var(--mute)}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<h1>Orbit Growth</h1>
+
+<div id="login" class="card">
+  <h2>Sign in</h2>
+  <label for="tok">Access token (your APP_ACCESS_TOKEN)</label>
+  <input id="tok" type="password" autocomplete="current-password">
+  <button id="loginBtn">Sign in</button>
+  <div id="loginMsg" class="msg bad"></div>
+</div>
+
+<div id="app" class="hidden">
+  <div class="card">
+    <h2>Wallet balance</h2>
+    <div class="big" id="bal">…</div>
+    <div class="row"><button class="ghost" id="refresh">Refresh</button><button class="ghost" id="logout">Sign out</button></div>
+  </div>
+
+  <div class="card">
+    <h2>Place order</h2>
+    <label for="search">Search services</label>
+    <input id="search" placeholder="e.g. whatsapp, instagram">
+    <label for="svc">Service</label>
+    <select id="svc"></select>
+    <div id="svcInfo" class="msg mute"></div>
+    <label for="link">Link</label>
+    <input id="link" type="url" placeholder="https://...">
+    <label for="qty">Quantity</label>
+    <input id="qty" type="number" min="1" inputmode="numeric">
+    <div id="est" class="msg mute"></div>
+    <button id="orderBtn">Place order</button>
+    <div id="orderMsg" class="msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>Check / cancel order</h2>
+    <label for="oid">Order ID(s), comma separated</label>
+    <input id="oid" inputmode="numeric">
+    <div class="row"><button id="statusBtn">Check status</button><button class="ghost" id="cancelBtn">Request cancel</button></div>
+    <div id="ordMsg" class="msg"></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let token = sessionStorage.getItem('tok') || '';
+let services = [];
+let idemKey = crypto.randomUUID();
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    ...opts,
+    headers: {'Content-Type':'application/json','X-Access-Token':token,...(opts.headers||{})}
+  });
+  const data = await r.json().catch(() => ({error:'Bad response'}));
+  if (r.status === 401) { logout(); throw new Error('Unauthorized'); }
+  return {ok:r.ok, data};
+}
+function show(el, text, cls) { el.textContent = text; el.className = 'msg ' + (cls||''); }
+
+async function start() {
+  $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+  loadBalance(); loadServices();
+}
+function logout() {
+  token = ''; sessionStorage.removeItem('tok');
+  $('app').classList.add('hidden'); $('login').classList.remove('hidden');
+}
+$('loginBtn').onclick = async () => {
+  token = $('tok').value.trim();
+  const {ok,data} = await api('/api/balance').catch(() => ({ok:false,data:{}}));
+  if (!ok) return show($('loginMsg'), data.error || 'Sign-in failed', 'bad');
+  sessionStorage.setItem('tok', token); $('tok').value=''; start();
+};
+$('logout').onclick = logout;
+$('refresh').onclick = loadBalance;
+
+async function loadBalance() {
+  const {data} = await api('/api/balance');
+  $('bal').textContent = data.balance !== undefined ? `${data.balance} ${data.currency||''}` : (data.error || '—');
+}
+async function loadServices() {
+  const {ok,data} = await api('/api/services');
+  services = ok && Array.isArray(data) ? data : [];
+  renderServices();
+}
+function renderServices() {
+  const q = $('search').value.toLowerCase();
+  const sel = $('svc'); sel.textContent = '';
+  services.filter(s => `${s.name} ${s.category||''}`.toLowerCase().includes(q)).slice(0,200).forEach(s => {
+    const o = document.createElement('option');
+    o.value = s.service; o.textContent = `#${s.service} ${s.name}`;
+    sel.appendChild(o);
+  });
+  updateInfo();
+}
+function current() { return services.find(s => String(s.service) === $('svc').value); }
+function updateInfo() {
+  const s = current();
+  show($('svcInfo'), s ? `Rate: ${s.rate} per 1000 · Min ${s.min} · Max ${s.max}` : 'No services found', 'mute');
+  const q = Number($('qty').value);
+  show($('est'), s && q ? `Estimated cost: ${(Number(s.rate)/1000*q).toFixed(4)} (estimate; the wallet charge is final)` : '', 'mute');
+}
+$('search').oninput = renderServices;
+$('svc').onchange = updateInfo;
+$('qty').oninput = updateInfo;
+
+$('orderBtn').onclick = async () => {
+  const s = current(), qty = Number($('qty').value), link = $('link').value.trim();
+  if (!s || !link || !qty) return show($('orderMsg'), 'Pick a service and fill in link and quantity.', 'bad');
+  if (qty < Number(s.min) || qty > Number(s.max)) return show($('orderMsg'), `Quantity must be ${s.min}–${s.max}.`, 'bad');
+  if (!confirm(`Order ${qty} × "${s.name}" for ${link}?`)) return;
+  $('orderBtn').disabled = true;
+  try {
+    const {ok,data} = await api('/api/order', {method:'POST', headers:{'Idempotency-Key':idemKey},
+      body: JSON.stringify({service:s.service, link, quantity:qty})});
+    if (ok && data.order) { show($('orderMsg'), `Order placed. ID: ${data.order}`, 'ok'); idemKey = crypto.randomUUID(); loadBalance(); }
+    else show($('orderMsg'), data.error || JSON.stringify(data), 'bad'); // same key kept so a retry is safe
+  } finally { $('orderBtn').disabled = false; }
+};
+
+$('statusBtn').onclick = async () => {
+  const ids = $('oid').value.trim(); if (!ids) return;
+  const {data} = await api('/api/status?orders=' + encodeURIComponent(ids));
+  show($('ordMsg'), JSON.stringify(data, null, 2));
+};
+$('cancelBtn').onclick = async () => {
+  const id = $('oid').value.trim(); if (!id || id.includes(',')) return show($('ordMsg'), 'Enter a single order ID to cancel.', 'bad');
+  if (!confirm(`Request cancellation of order ${id}?`)) return;
+  const {data} = await api('/api/cancel', {method:'POST', body: JSON.stringify({order:id})});
+  show($('ordMsg'), JSON.stringify(data, null, 2));
+};
+
+if (token) api('/api/balance').then(r => r.ok ? start() : logout()).catch(() => {});
+</script>
+</body>
+</html>
