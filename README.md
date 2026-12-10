@@ -3,7 +3,7 @@
 ## Local
 1. cp .env.example .env  (then fill in both values)
 2. pip install -r requirements.txt
-3. flask --app api/index run
+3. flask --app app run
 
 ## Deploy
 1. Push to GitHub (.env is git-ignored) and import the repo in Vercel,
