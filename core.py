@@ -151,6 +151,62 @@ def _hidden():
     return {x.strip() for x in get_settings().get("hidden", "").split(",") if x.strip()}
 
 
+
+# ---------------------------------------------------------------- platform / type detection
+PLATFORMS = [
+    ("Instagram", "📸", "linear-gradient(135deg,#f58529,#dd2a7b 50%,#8134af)", r"instagram|\binsta\b|\big\b"),
+    ("TikTok", "🎵", "#111111", r"tiktok|tik tok"),
+    ("WhatsApp", "💬", "#25d366", r"whatsapp"),
+    ("Facebook", "👍", "#1877f2", r"facebook|\bfb\b"),
+    ("YouTube", "▶️", "#ff0000", r"youtube|\byt\b"),
+    ("X (Twitter)", "✖️", "#14171a", r"twitter|tweet|x\.com|\bx (followers|likes|views|retweets|reposts|impressions|polls?)"),
+    ("Telegram", "✈️", "#229ed9", r"telegram"),
+    ("Snapchat", "👻", "#f7d000", r"snapchat|\bsnap\b"),
+    ("Spotify", "🎧", "#1db954", r"spotify"),
+    ("LinkedIn", "💼", "#0a66c2", r"linkedin"),
+    ("Twitch", "🎮", "#9146ff", r"twitch"),
+    ("Threads", "🧵", "#14171a", r"threads"),
+    ("Pinterest", "📌", "#e60023", r"pinterest"),
+    ("Discord", "👾", "#5865f2", r"discord"),
+    ("Music", "🎶", "#ff5500", r"soundcloud|audiomack|boomplay|apple music|deezer|music"),
+    ("Google", "⭐", "#4285f4", r"google|maps|review"),
+    ("Website", "🌐", "#0ea5e9", r"website|traffic|seo|web "),
+]
+TYPES = [
+    ("Followers", r"follower|\bfans?\b"), ("Subscribers", r"subscriber"), ("Members", r"member|\bjoin"),
+    ("Comments", r"comment"), ("Shares", r"share|repost|retweet|forward"), ("Saves", r"\bsaves?\b"),
+    ("Reactions", r"reaction|emoji|\bvotes?\b|poll"), ("Likes", r"like|heart"),
+    ("Views", r"view|impression|watch|\bplays?\b|stream|listen"),
+]
+OTHER_PLATFORM = ("Other", "✨", "#6366f1", "")
+
+
+def detect_platform(category, name):
+    for text in (category.lower(), name.lower()):
+        for p in PLATFORMS:
+            if re.search(p[3], text):
+                return p[0]
+    return "Other"
+
+
+def detect_type(category, name):
+    text = f"{category} {name}".lower()
+    for label, rx in TYPES:
+        if re.search(rx, text):
+            return label
+    return "Other"
+
+
+def platform_summary(services):
+    counts = {}
+    for s in services:
+        counts[s["platform"]] = counts.get(s["platform"], 0) + 1
+    meta = {p[0]: p for p in PLATFORMS}
+    meta["Other"] = OTHER_PLATFORM
+    out = [{"name": n, "icon": meta[n][1], "color": meta[n][2], "count": k} for n, k in counts.items()]
+    return sorted(out, key=lambda x: (x["name"] == "Other", -x["count"]))
+
+
 def public_services():
     mult, hidden, out = _mult(), _hidden(), []
     for x in get_services():
@@ -158,8 +214,10 @@ def public_services():
         if sid in hidden:
             continue
         try:
-            out.append({"id": sid, "name": str(x.get("name", "")), "category": str(x.get("category") or "Other"),
-                        "price": float(x["rate"]) * mult, "min": int(float(x["min"])), "max": int(float(x["max"]))})
+            name, cat = str(x.get("name", "")), str(x.get("category") or "Other")
+            out.append({"id": sid, "name": name, "category": cat, "platform": detect_platform(cat, name),
+                        "type": detect_type(cat, name), "price": float(x["rate"]) * mult,
+                        "min": int(float(x["min"])), "max": int(float(x["max"]))})
         except (KeyError, TypeError, ValueError):
             continue
     return out

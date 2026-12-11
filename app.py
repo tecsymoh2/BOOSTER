@@ -84,7 +84,8 @@ def config():
 @app.get("/api/services")
 def services():
     try:
-        return jsonify({"ok": True, "services": c.public_services()})
+        svcs = c.public_services()
+        return jsonify({"ok": True, "services": svcs, "platforms": c.platform_summary(svcs)})
     except Exception:
         return err("Services are temporarily unavailable.", 503)
 
