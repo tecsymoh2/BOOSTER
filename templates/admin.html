@@ -60,6 +60,9 @@ tr.click{cursor:pointer}tr.click:hover{background:var(--bg)}.scroll{overflow-x:a
     <div class="msg ok" id="sok"></div><div class="msg err" id="serr"></div>
     <button class="btn" id="ssave" style="margin-top:12px">Save settings</button>
     <p class="mute" style="font-size:13px">Hide or show individual services from the Services tab.</p>
+    <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+    <strong>Setup check</strong><p class="mute" style="font-size:13px;margin:4px 0 8px">Tests the database, Orbit and Techland connections.</p>
+    <button class="btn ghost sm" id="diag">Run diagnostics</button><div id="dout" style="margin-top:10px"></div>
   </div></section>
 </div>
 </div>
@@ -189,6 +192,11 @@ $('#ssave').onclick=async()=>{
   $('#sok').textContent='';$('#serr').textContent='';
   const {ok,d}=await api('/admin/api/settings',{markup:$('#mk').value,announcement:$('#an').value,maintenance:$('#mt').checked,hidden:hiddenCache});
   if(ok)$('#sok').textContent='Saved. Prices update on the site within about 20 seconds.';else $('#serr').textContent=d.error||'Failed';
+};
+$('#diag').onclick=async()=>{
+  const box=$('#dout');box.textContent='Checking…';
+  const {d}=await api('/admin/api/diagnostics');box.textContent='';
+  (d.checks||[]).forEach(c=>{const r=el('div','msg '+(c.ok?'ok':'err'),(c.ok?'✅ ':'❌ ')+c.name+' — '+c.detail);box.appendChild(r)});
 };
 boot();
 </script>

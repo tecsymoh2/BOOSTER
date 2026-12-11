@@ -92,7 +92,7 @@
 
 {% block scripts %}
 <script>
-let ALL=[],PLATS=[],cur=null,plat=null,type='',shown=24,timer=null;
+let MINORD=1,ALL=[],PLATS=[],cur=null,plat=null,type='',shown=24,timer=null;
 const kes=n=>'KES '+Number(n).toLocaleString('en-KE',{maximumFractionDigits:2});
 const slug=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 const HINT={Instagram:'https://instagram.com/username',TikTok:'https://tiktok.com/@username',WhatsApp:'https://whatsapp.com/channel/…',Facebook:'https://facebook.com/yourpage',YouTube:'https://youtube.com/watch?v=…','X (Twitter)':'https://x.com/username',Telegram:'https://t.me/yourchannel'};
@@ -101,7 +101,7 @@ function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=nu
 
 $('#tf').onsubmit=e=>{e.preventDefault();const v=$('#tq').value.trim();if(v)location.href='/track/'+encodeURIComponent(v.toUpperCase())};
 j('/api/config').then(({d})=>{
-  const b=$('#banner');
+  MINORD=d.min_order||1;const b=$('#banner');
   if(d.maintenance){b.textContent='The store is temporarily closed. You can browse but cannot order right now.';b.style.display='block'}
   else if(d.announcement){b.textContent=d.announcement;b.style.display='block'}
 });
@@ -171,7 +171,7 @@ function openOrder(s){
   show('v1');total();$('#orderModal').classList.add('open');
 }
 function show(v){['v1','v2','v3'].forEach(x=>$('#'+x).style.display=x===v?'block':'none')}
-function total(){const q=Number($('#oQty').value)||0;$('#oTotal').textContent=cur?kes(Math.max(Math.ceil(cur.price/1000*q),1)):'KES 0'}
+function total(){const q=Number($('#oQty').value)||0;$('#oTotal').textContent=cur?kes(Math.max(Math.ceil(cur.price/1000*q),MINORD)):'KES 0'}
 $('#oQty').oninput=total;
 $('#orderModal').addEventListener('click',e=>{if(e.target.id==='orderModal'||e.target.hasAttribute('data-close'))clearTimeout(timer)});
 
