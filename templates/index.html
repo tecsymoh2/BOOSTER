@@ -4,33 +4,57 @@
 <header class="hero"><div class="wrap">
   <span class="pill">⚡ Fast delivery</span><span class="pill">🔒 No sign-up</span><span class="pill">📱 Pay with M-Pesa</span>
   <h1>Grow your socials.<br><em>Pay in seconds.</em></h1>
-  <p>Pick a service, paste your link, and confirm the M-Pesa prompt on your phone. No account, no passwords needed.</p>
-  <a class="btn" href="#services">Browse services ↓</a>
+  <p>Choose your platform, pick a service and confirm the M-Pesa prompt on your phone. No account and no passwords needed.</p>
+  <div class="herobar">
+    <a class="btn" href="#services">Choose a platform ↓</a>
+    <form class="trackbox" id="tf"><input id="tq" maxlength="8" placeholder="Have an Order ID?" aria-label="Order ID"><button class="btn sm" style="box-shadow:none">Track</button></form>
+  </div>
 </div></header>
 
 <main class="wrap">
 <section class="section" id="services">
-  <h2>Choose a service</h2>
-  <p class="sub">Prices are in KES. Tap a service to order.</p>
-  <div class="tools">
-    <input id="search" placeholder="Search e.g. WhatsApp, Instagram, TikTok…" aria-label="Search services">
-    <select id="cat" aria-label="Category"><option value="">All categories</option></select>
+  <div id="pickView">
+    <h2>What do you want to grow?</h2>
+    <p class="sub">Tap a platform to see the services available.</p>
+    <div class="plats" id="plats"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
   </div>
-  <div id="list" class="list"><div class="center"><div class="spin"></div><div class="mute">Loading services…</div></div></div>
-  <div class="center"><button class="btn ghost" id="more" style="display:none">Show more</button></div>
+
+  <div id="svcView" class="panel">
+    <div class="phead">
+      <button class="btn ghost sm" id="back">← All platforms</button>
+    </div>
+    <div class="phead"><div class="ic" id="pIcon"></div><h3 id="pName"></h3></div>
+    <div class="chips" id="chips"></div>
+    <div class="tools">
+      <input id="q" placeholder="Filter these services…" aria-label="Filter services">
+      <select id="sort" aria-label="Sort"><option value="rec">Recommended</option><option value="asc">Price: low to high</option><option value="desc">Price: high to low</option></select>
+    </div>
+    <div id="list" class="list"></div>
+    <div class="center"><button class="btn ghost" id="more" style="display:none">Show more</button></div>
+  </div>
+</section>
+
+<section class="section">
+  <h2>Why choose {{ site }}</h2><p class="sub">Built for speed, safety and simplicity.</p>
+  <div class="grid3">
+    <div class="card feat"><div class="ic2">⚡</div><strong>Instant checkout</strong><p>No account. Pick, pay and you're done in under a minute.</p></div>
+    <div class="card feat"><div class="ic2">🔒</div><strong>Secure M-Pesa</strong><p>Pay with the official STK prompt. We never see your PIN.</p></div>
+    <div class="card feat"><div class="ic2">📍</div><strong>Live order tracking</strong><p>Follow progress any time with your Order ID.</p></div>
+    <div class="card feat"><div class="ic2">💬</div><strong>WhatsApp support</strong><p>Real help one tap away if anything goes wrong.</p></div>
+  </div>
 </section>
 
 <section class="section">
   <h2>How it works</h2><p class="sub">Three quick steps.</p>
   <div class="grid3">
-    <div class="card step"><b>1</b><strong>Pick a service</strong><p class="mute">Search or filter, then tap the service you want.</p></div>
-    <div class="card step"><b>2</b><strong>Add link &amp; pay</strong><p class="mute">Paste your public link, accept the terms, enter your M-Pesa number.</p></div>
-    <div class="card step"><b>3</b><strong>Get your order</strong><p class="mute">Enter your PIN on the prompt. We start right after payment is confirmed.</p></div>
+    <div class="card step"><b>1</b><strong>Pick a service</strong><p class="mute">Choose a platform, then the service you want.</p></div>
+    <div class="card step"><b>2</b><strong>Add link &amp; pay</strong><p class="mute">Paste your public link and enter your M-Pesa number.</p></div>
+    <div class="card step"><b>3</b><strong>Get your order</strong><p class="mute">Enter your PIN. We start as soon as payment is confirmed.</p></div>
   </div>
 </section>
 
 <section class="section">
-  <h2>Questions</h2>
+  <h2>Questions</h2><p class="sub">Quick answers.</p>
   <details><summary>Do I need an account?</summary><p>No. Just choose a service and pay with M-Pesa. Keep your Order ID to track progress.</p></details>
   <details><summary>Is my profile safe?</summary><p>We never ask for your password. Your profile or post must be public so the service can reach it.</p></details>
   <details><summary>How long does delivery take?</summary><p>Most orders start within minutes. Speed varies by service and is not guaranteed. See our Terms.</p></details>
@@ -48,8 +72,9 @@
     <input id="oLink" type="url" inputmode="url" placeholder="https://…">
     <label for="oQty">Quantity</label>
     <input id="oQty" type="number" inputmode="numeric" min="1">
+    <div class="qchips" id="qchips"></div>
     <div class="total"><span>Total</span><span id="oTotal">KES 0</span></div>
-    <label for="oPhone">M-Pesa number</label>
+    <label for="oPhone" style="margin-top:0">M-Pesa number</label>
     <input id="oPhone" type="tel" inputmode="tel" placeholder="07XX XXX XXX" autocomplete="tel">
     <label class="check"><input type="checkbox" id="oAccept"><span>I accept the <a href="/terms" target="_blank">Terms</a> and <a href="/privacy" target="_blank">Privacy Policy</a>, and I agree to pay via M-Pesa.</span></label>
     <div class="msg err" id="oErr"></div>
@@ -67,53 +92,88 @@
 
 {% block scripts %}
 <script>
-let ALL=[],shown=30,cur=null,timer=null;
+let ALL=[],PLATS=[],cur=null,plat=null,type='',shown=24,timer=null;
 const kes=n=>'KES '+Number(n).toLocaleString('en-KE',{maximumFractionDigits:2});
+const slug=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+const HINT={Instagram:'https://instagram.com/username',TikTok:'https://tiktok.com/@username',WhatsApp:'https://whatsapp.com/channel/…',Facebook:'https://facebook.com/yourpage',YouTube:'https://youtube.com/watch?v=…','X (Twitter)':'https://x.com/username',Telegram:'https://t.me/yourchannel'};
 async function j(u,o){const r=await fetch(u,o);const d=await r.json().catch(()=>({}));return{ok:r.ok,d}}
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 
+$('#tf').onsubmit=e=>{e.preventDefault();const v=$('#tq').value.trim();if(v)location.href='/track/'+encodeURIComponent(v.toUpperCase())};
 j('/api/config').then(({d})=>{
-  if(d.announcement){const b=$('#banner');b.textContent=d.announcement;b.style.display='block'}
-  if(d.maintenance){const b=$('#banner');b.textContent='The store is temporarily closed. You can browse but cannot order right now.';b.style.display='block'}
+  const b=$('#banner');
+  if(d.maintenance){b.textContent='The store is temporarily closed. You can browse but cannot order right now.';b.style.display='block'}
+  else if(d.announcement){b.textContent=d.announcement;b.style.display='block'}
 });
 j('/api/services').then(({ok,d})=>{
-  if(!ok){$('#list').textContent='Services are temporarily unavailable. Please refresh in a moment.';return}
-  ALL=d.services;
-  const cats=[...new Set(ALL.map(s=>s.category))].sort();
-  cats.forEach(c=>{const o=el('option',null,c);o.value=c;$('#cat').appendChild(o)});
-  render();
+  if(!ok){$('#plats').textContent='Services are temporarily unavailable. Please refresh in a moment.';return}
+  ALL=d.services;PLATS=d.platforms;drawPlats();fromHash();
 });
-function filtered(){
-  const q=$('#search').value.toLowerCase().trim(),c=$('#cat').value;
-  return ALL.filter(s=>(!c||s.category===c)&&(!q||(s.name+' '+s.category).toLowerCase().includes(q)));
+function drawPlats(){
+  const box=$('#plats');box.textContent='';
+  PLATS.forEach(p=>{
+    const b=el('button','plat');b.type='button';
+    const ic=el('div','ic',p.icon);ic.style.background=p.color;b.appendChild(ic);
+    b.appendChild(el('b',null,p.name));b.appendChild(el('small',null,p.count+(p.count===1?' service':' services')));
+    b.onclick=()=>{location.hash=slug(p.name)};box.appendChild(b);
+  });
+}
+function fromHash(){
+  const h=location.hash.slice(1),p=PLATS.find(x=>slug(x.name)===h);
+  if(p){plat=p;type='';shown=24;$('#q').value='';$('#sort').value='rec';
+    $('#pickView').style.display='none';$('#svcView').classList.add('open');
+    $('#pIcon').textContent=p.icon;$('#pIcon').style.background=p.color;$('#pName').textContent=p.name;
+    renderChips();render();if(window.scrollY>400||true)document.getElementById('services').scrollIntoView()}
+  else if(h!=='services'||plat){plat=null;$('#svcView').classList.remove('open');$('#pickView').style.display='block'}
+}
+window.addEventListener('hashchange',fromHash);
+$('#back').onclick=()=>{location.hash='services'};
+
+function inPlat(){return ALL.filter(s=>s.platform===plat.name)}
+function renderChips(){
+  const items=inPlat(),counts={};items.forEach(s=>counts[s.type]=(counts[s.type]||0)+1);
+  const box=$('#chips');box.textContent='';
+  const mk=(label,val,n)=>{const c=el('button','chip'+(type===val?' on':''),label);c.type='button';const i=el('i',null,n);c.appendChild(i);
+    c.onclick=()=>{type=val;shown=24;renderChips();render()};box.appendChild(c)};
+  mk('All','',items.length);
+  Object.entries(counts).sort((a,b)=>b[1]-a[1]).forEach(([k,n])=>mk(k,k,n));
 }
 function render(){
-  const f=filtered(),box=$('#list');box.textContent='';
-  if(!f.length){box.appendChild(el('div','center mute','No services match your search.'));$('#more').style.display='none';return}
+  if(!plat)return;
+  const q=$('#q').value.toLowerCase().trim(),so=$('#sort').value;
+  let f=inPlat().filter(s=>(!type||s.type===type)&&(!q||(s.name+' '+s.category).toLowerCase().includes(q)));
+  if(so==='asc')f.sort((a,b)=>a.price-b.price);else if(so==='desc')f.sort((a,b)=>b.price-a.price);
+  const box=$('#list');box.textContent='';
+  if(!f.length){box.appendChild(el('div','center mute','No services match your filter.'));$('#more').style.display='none';return}
   f.slice(0,shown).forEach(s=>{
-    const row=el('div','card svc');
-    const l=el('div');l.appendChild(el('div','n',s.name));l.appendChild(el('div','m',s.category+' · Min '+s.min.toLocaleString()+' · Max '+s.max.toLocaleString()));
-    const p=el('div','p');p.appendChild(document.createTextNode(kes(s.price*1)));p.appendChild(el('small',null,'per 1000'));
-    const b=el('button','btn sm','Order');b.onclick=()=>openOrder(s);
-    const r=el('div');r.style.cssText='display:flex;gap:12px;align-items:center';r.appendChild(p);r.appendChild(b);
+    const row=el('div','card svc');row.onclick=()=>openOrder(s);
+    const l=el('div');l.appendChild(el('div','n',s.name));
+    const m=el('div','m');m.appendChild(el('span','tag',s.type));m.appendChild(el('span',null,'Min '+s.min.toLocaleString()+' · Max '+s.max.toLocaleString()));
+    l.appendChild(m);
+    const r=el('div');r.style.cssText='display:flex;gap:12px;align-items:center';
+    const p=el('div','p');p.appendChild(document.createTextNode(kes(s.price)));p.appendChild(el('small',null,'per 1000'));
+    r.appendChild(p);r.appendChild(el('button','btn sm','Order'));
     row.appendChild(l);row.appendChild(r);box.appendChild(row);
   });
   $('#more').style.display=f.length>shown?'inline-flex':'none';
 }
-$('#search').oninput=()=>{shown=30;render()};$('#cat').onchange=()=>{shown=30;render()};
-$('#more').onclick=()=>{shown+=30;render()};
+$('#q').oninput=()=>{shown=24;render()};$('#sort').onchange=()=>{shown=24;render()};$('#more').onclick=()=>{shown+=24;render()};
 
 function openOrder(s){
   cur=s;$('#oName').textContent=s.name;
   $('#oInfo').textContent=kes(s.price)+' per 1000 · Min '+s.min.toLocaleString()+' · Max '+s.max.toLocaleString();
+  $('#oLink').placeholder=HINT[s.platform]||'https://…';
   $('#oQty').min=s.min;$('#oQty').max=s.max;$('#oQty').value=s.min;
+  const qc=$('#qchips');qc.textContent='';
+  [...new Set([s.min,500,1000,2500,5000,10000,s.max].filter(v=>v>=s.min&&v<=s.max))].sort((a,b)=>a-b).slice(0,6).forEach(v=>{
+    const c=el('button','chip',v.toLocaleString());c.type='button';c.onclick=()=>{$('#oQty').value=v;total()};qc.appendChild(c)});
   $('#oErr').textContent='';$('#oAccept').checked=false;
   show('v1');total();$('#orderModal').classList.add('open');
 }
 function show(v){['v1','v2','v3'].forEach(x=>$('#'+x).style.display=x===v?'block':'none')}
 function total(){const q=Number($('#oQty').value)||0;$('#oTotal').textContent=cur?kes(Math.max(Math.ceil(cur.price/1000*q),1)):'KES 0'}
 $('#oQty').oninput=total;
-$('#orderModal').addEventListener('click',e=>{if(e.target.id==='orderModal'||e.target.hasAttribute('data-close')){clearTimeout(timer)}});
+$('#orderModal').addEventListener('click',e=>{if(e.target.id==='orderModal'||e.target.hasAttribute('data-close'))clearTimeout(timer)});
 
 $('#oPay').onclick=async()=>{
   const q=Number($('#oQty').value),link=$('#oLink').value.trim(),phone=$('#oPhone').value.trim();
@@ -134,7 +194,7 @@ function saveRecent(id,name){try{const a=JSON.parse(localStorage.getItem('recent
 async function poll(id,n){
   const {ok,d}=await j('/api/order/'+id);const o=d.order;
   if(ok&&o){
-    if(o.status==='awaiting_payment'){ if(n<60){timer=setTimeout(()=>poll(id,n+1),3000);return} return done(id,'wait') }
+    if(o.status==='awaiting_payment'){if(n<60){timer=setTimeout(()=>poll(id,n+1),3000);return}return done(id,'wait')}
     if(o.status==='payment_failed')return done(id,'fail',o.message);
     return done(id,'ok');
   }
@@ -142,14 +202,18 @@ async function poll(id,n){
 }
 function done(id,kind,msg){
   const v=$('#v3');v.textContent='';show('v3');
-  const icon={ok:'✅',fail:'❌',wait:'⏳'}[kind];
-  v.appendChild(el('div','big',icon));
+  v.appendChild(el('div','big',{ok:'✅',fail:'❌',wait:'⏳'}[kind]));
   v.appendChild(el('h3',null,{ok:'Payment received!',fail:'Payment not completed',wait:'Still waiting…'}[kind]));
-  v.appendChild(el('p','mute',{ok:'Your order is being processed. Order ID: '+id,
+  v.appendChild(el('p','mute',{ok:'Your order is being processed.',
     fail:(msg||'The payment was cancelled or failed.')+' You have not been charged for a completed order.',
-    wait:'We have not received confirmation yet. If you entered your PIN, check Track order in a minute. Order ID: '+id}[kind]));
-  const b=el('a','btn block',kind==='fail'?'Try again':'Track order');b.href=kind==='fail'?'#services':'/track/'+id;
-  if(kind==='fail')b.onclick=()=>$('#orderModal').classList.remove('open');
+    wait:'We have not received confirmation yet. If you entered your PIN, check Track order in a minute.'}[kind]));
+  if(kind!=='fail'){
+    const idb=el('div','total');idb.appendChild(el('span',null,'Order ID'));idb.appendChild(el('span',null,id));v.appendChild(idb);
+    const cp=el('button','btn ghost block','Copy Order ID');cp.style.marginBottom='8px';
+    cp.onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(id).then(()=>{cp.textContent='Copied ✓'})};v.appendChild(cp);
+  }
+  const b=el('a','btn block',kind==='fail'?'Try again':'Track order');b.href=kind==='fail'?'#':'/track/'+id;
+  if(kind==='fail')b.onclick=ev=>{ev.preventDefault();show('v1')};
   v.appendChild(b);
 }
 </script>

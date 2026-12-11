@@ -6,6 +6,7 @@
 <title>{% block title %}{{ site }} — Fast social media boosts, pay with M-Pesa{% endblock %}</title>
 <meta name="description" content="Order social media growth services in seconds. No sign-up, pay securely with M-Pesa STK push.">
 <meta name="theme-color" content="#0b3d2e">
+<script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <style>{% include "_style.html" %}</style>
 </head>
 <body>
@@ -32,6 +33,7 @@
 const $=s=>document.querySelector(s);
 function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';setTimeout(()=>e.style.display='none',2600)}
 document.querySelectorAll('.modal').forEach(m=>{m.addEventListener('click',e=>{if(e.target===m||e.target.hasAttribute('data-close'))m.classList.remove('open')})});
+document.querySelectorAll('[data-theme-toggle]').forEach(b=>b.onclick=()=>{const d=document.documentElement,dark=(d.dataset.theme||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'))==='dark';d.dataset.theme=dark?'light':'dark';try{localStorage.setItem('theme',d.dataset.theme)}catch(e){}});
 $('#fab').onclick=()=>$('#supportModal').classList.add('open');
 document.querySelectorAll('[data-support]').forEach(b=>b.onclick=()=>$('#supportModal').classList.add('open'));
 $('#sSend').onclick=()=>{
