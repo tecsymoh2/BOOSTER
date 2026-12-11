@@ -24,8 +24,7 @@ ORBIT_KEY = env("ORBIT_GROWTH_API_KEY")
 TL_BASE = env("TECHLAND_BASE_URL", "https://techland-stk.vercel.app").rstrip("/")
 TL_KEY = env("TECHLAND_KEY")
 TL_WEBHOOK_SECRET = env("TECHLAND_WEBHOOK_SECRET")
-SB_URL = env("SUPABASE_URL").rstrip("/")
-SB_KEY = env("SUPABASE_SERVICE_KEY")
+DATABASE_URL = env("DATABASE_URL") or env("POSTGRES_URL") or env("POSTGRES_URL_NON_POOLING")
 ADMIN_USER = env("ADMIN_USERNAME")
 ADMIN_PASS = env("ADMIN_PASSWORD")
 ADMIN_SECRET = env("ADMIN_SECRET")
@@ -82,17 +81,161 @@ def new_public_id():
     return "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
 
 
-# ---------------------------------------------------------------- Supabase
-def db(method, table, params=None, body=None, prefer="return=representation"):
-    if not SB_URL or not SB_KEY:
-        raise RuntimeError("Supabase is not configured")
-    h = {"apikey": SB_KEY, "Authorization": f"Bearer {SB_KEY}", "Content-Type": "application/json"}
-    if prefer:
-        h["Prefer"] = prefer
-    r = requests.request(method, f"{SB_URL}/rest/v1/{table}", params=params, json=body, headers=h, timeout=20)
-    if r.status_code >= 300:
-        raise RuntimeError(f"DB {r.status_code}: {r.text[:300]}")
-    return r.json() if r.text else []
+# ---------------------------------------------------------------- Database (Postgres via DATABASE_URL)
+SCHEMA = """
+create table if not exists orders (
+  id uuid primary key default gen_random_uuid(),
+  public_id text unique not null,
+  service_id text not null,
+  service_name text,
+  link text not null,
+  quantity int not null,
+  amount int not null,
+  phone text not null,
+  ip text,
+  status text not null default 'awaiting_payment',
+  pay_id text,
+  pay_message text,
+  receipt text,
+  orbit_order text,
+  orbit_status text,
+  orbit_error text,
+  remains int,
+  notes text,
+  created_at timestamptz not null default now(),
+  paid_at timestamptz,
+  updated_at timestamptz not null default now()
+);
+create index if not exists orders_status_idx on orders(status);
+create index if not exists orders_created_idx on orders(created_at desc);
+create index if not exists orders_phone_idx on orders(phone);
+create index if not exists orders_pay_idx on orders(pay_id);
+create table if not exists settings (key text primary key, value text);
+alter table orders enable row level security;
+alter table settings enable row level security;
+"""
+_conn = None
+_schema_ok = False
+_ID = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+def _ident(x):
+    x = str(x).strip()
+    if not _ID.match(x):
+        raise RuntimeError(f"DB bad identifier {x!r}")
+    return x
+
+
+def _clean(row):
+    out = {}
+    for k, v in row.items():
+        if isinstance(v, (datetime.datetime, datetime.date)):
+            v = v.isoformat()
+        elif v is not None and not isinstance(v, (str, int, float, bool)):
+            v = str(v)          # uuid, decimal ...
+        out[k] = v
+    return out
+
+
+def _connect():
+    if not DATABASE_URL:
+        raise RuntimeError("DB not configured: DATABASE_URL is missing")
+    import psycopg2
+    import psycopg2.extras
+    conn = psycopg2.connect(DATABASE_URL, connect_timeout=10, cursor_factory=psycopg2.extras.RealDictCursor)
+    conn.autocommit = True
+    return conn
+
+
+def _run(sql, vals=()):
+    """Run one statement on a reused connection (auto-creates the tables on first use)."""
+    global _conn, _schema_ok
+    import psycopg2
+    for attempt in (1, 2):
+        try:
+            if _conn is None or _conn.closed:
+                _conn, _schema_ok = _connect(), False
+            if not _schema_ok:
+                with _conn.cursor() as cur:
+                    cur.execute(SCHEMA)
+                _schema_ok = True
+            with _conn.cursor() as cur:
+                cur.execute(sql, vals)
+                return [_clean(r) for r in cur.fetchall()] if cur.description else []
+        except (psycopg2.OperationalError, psycopg2.InterfaceError) as e:
+            _conn = None
+            if attempt == 2:
+                raise RuntimeError(f"DB connection failed: {str(e).strip()}"[:300])
+        except psycopg2.Error as e:
+            raise RuntimeError(f"DB {e.pgcode}: {str(e).strip()[:250]}")
+
+
+_OPS = {"eq": "=", "gte": ">=", "gt": ">", "lte": "<=", "lt": "<"}
+
+
+def _where(params):
+    clauses, vals = [], []
+    for k, v in params.items():
+        if k in ("select", "order", "limit", "offset", "on_conflict"):
+            continue
+        if k == "or":
+            sub = []
+            for part in str(v).strip("()").split(","):
+                col, op, pat = part.split(".", 2)
+                if op != "ilike":
+                    raise RuntimeError("DB unsupported filter")
+                sub.append(f"{_ident(col)}::text ILIKE %s")
+                vals.append(pat.replace("*", "%"))
+            clauses.append("(" + " OR ".join(sub) + ")")
+            continue
+        col, (op, _, val) = _ident(k), str(v).partition(".")
+        if op in _OPS:
+            clauses.append(f"{col} {_OPS[op]} %s")
+            vals.append(val)
+        elif op == "in":
+            clauses.append(f"{col} = ANY(%s)")
+            vals.append([x for x in val.strip("()").split(",") if x])
+        else:
+            raise RuntimeError("DB unsupported filter")
+    return " AND ".join(clauses), vals
+
+
+def db(method, table, params=None, body=None, prefer=None):
+    """Small query helper: GET = select, POST = insert/upsert, PATCH = update. Always returns rows (list of dicts)."""
+    params = params or {}
+    t = _ident(table)
+    if t not in ("orders", "settings"):
+        raise RuntimeError("DB unknown table")
+    if method == "GET":
+        sel = params.get("select", "*")
+        cols = "*" if sel == "*" else ", ".join(_ident(c) for c in sel.split(","))
+        sql, (w, vals) = f"SELECT {cols} FROM {t}", _where(params)
+        if w:
+            sql += " WHERE " + w
+        if params.get("order"):
+            col, _, d = params["order"].partition(".")
+            sql += f" ORDER BY {_ident(col)} {'DESC' if d == 'desc' else 'ASC'}"
+        if params.get("limit"):
+            sql += f" LIMIT {int(params['limit'])}"
+        if params.get("offset"):
+            sql += f" OFFSET {int(params['offset'])}"
+        return _run(sql, vals)
+    if method == "POST":
+        rows = body if isinstance(body, list) else [body]
+        cols = [_ident(c) for c in rows[0]]
+        ph = "(" + ",".join(["%s"] * len(cols)) + ")"
+        sql = f"INSERT INTO {t} ({', '.join(cols)}) VALUES " + ",".join([ph] * len(rows))
+        if params.get("on_conflict"):
+            key = _ident(params["on_conflict"])
+            sql += f" ON CONFLICT ({key}) DO UPDATE SET " + ", ".join(f"{c} = EXCLUDED.{c}" for c in cols if c != key)
+        return _run(sql + " RETURNING *", [r[c] for r in rows for c in cols])
+    if method == "PATCH":
+        keys = [_ident(k) for k in body]
+        sql, (w, wvals) = f"UPDATE {t} SET " + ", ".join(f"{k} = %s" for k in keys), _where(params)
+        if w:
+            sql += " WHERE " + w
+        return _run(sql + " RETURNING *", list(body.values()) + wvals)
+    raise RuntimeError("DB unsupported method")
 
 
 DEFAULTS = {"markup": "30", "announcement": "", "maintenance": "0", "hidden": ""}

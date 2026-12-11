@@ -42,7 +42,7 @@ def on_error(e):
         return e
     app.logger.exception(e)
     if request.path.startswith(("/api", "/admin/api")):
-        if isinstance(e, RuntimeError) and (str(e).startswith("DB") or "Supabase" in str(e)):
+        if isinstance(e, RuntimeError) and (str(e).startswith("DB")):
             return err("Orders are temporarily unavailable (code: DB). Please contact support.", 503)
         return err("Something went wrong. Please try again.", 500)
     return "Something went wrong", 500
@@ -428,7 +428,7 @@ def admin_diag():
             ok, detail = False, str(e)[:200]
         out.append({"name": name, "ok": bool(ok), "detail": str(detail)[:200]})
 
-    chk("Env: Supabase URL + service key", lambda: (bool(c.SB_URL and c.SB_KEY), "set" if (c.SB_URL and c.SB_KEY) else "SUPABASE_URL or SUPABASE_SERVICE_KEY is missing"))
+    chk("Env: DATABASE_URL", lambda: (bool(c.DATABASE_URL), "set" if c.DATABASE_URL else "DATABASE_URL is missing"))
     chk("Database: read orders table", lambda: (c.db("GET", "orders", {"select": "id", "limit": "1"}) is not None, "connected"))
     chk("Database: read settings table", lambda: (c.db("GET", "settings", {"select": "key", "limit": "1"}) is not None, "connected"))
     chk("Env: Orbit key", lambda: (bool(c.ORBIT_KEY), "set" if c.ORBIT_KEY else "ORBIT_GROWTH_API_KEY is missing"))
