@@ -43,7 +43,7 @@ def on_error(e):
     app.logger.exception(e)
     if request.path.startswith(("/api", "/admin/api")):
         if isinstance(e, RuntimeError) and (str(e).startswith("DB")):
-            return err("Orders are temporarily unavailable (code: DB). Please contact support.", 503)
+            return err("Orders are temporarily unavailable (code: DB). Please contact supports.", 503)
         return err("Something went wrong. Please try again.", 500)
     return "Something went wrong", 500
 
