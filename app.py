@@ -42,6 +42,8 @@ def on_error(e):
         return e
     app.logger.exception(e)
     if request.path.startswith(("/api", "/admin/api")):
+        if isinstance(e, RuntimeError) and (str(e).startswith("DB") or "Supabase" in str(e)):
+            return err("Orders are temporarily unavailable (code: DB). Please contact support.", 503)
         return err("Something went wrong. Please try again.", 500)
     return "Something went wrong", 500
 
@@ -78,7 +80,7 @@ def health():
 def config():
     s = c.get_settings()
     return jsonify({"announcement": s.get("announcement", ""), "maintenance": s.get("maintenance") == "1",
-                    "whatsapp": c.WHATSAPP})
+                    "whatsapp": c.WHATSAPP, "min_order": c.MIN_ORDER_KES})
 
 
 @app.get("/api/services")
@@ -144,12 +146,14 @@ def checkout():
     if not o:
         return err("Could not create order. Please try again.", 500)
 
-    r, _ = c.tl_create(phone, amount, "BST" + o["public_id"], o["id"], o["public_id"])
+    r, tl_code = c.tl_create(phone, amount, "BST" + o["public_id"], o["id"], o["public_id"])
     if r.get("ok") and r.get("id"):
         c.patch(o["id"], {"pay_id": r["id"]})
         return jsonify({"ok": True, "public_id": o["public_id"], "amount": amount})
     msg = r.get("error") or "Could not start M-Pesa payment."
     c.patch(o["id"], {"status": "payment_failed", "pay_message": str(msg)[:200]})
+    if tl_code >= 500 or tl_code in (401, 403):
+        return err("M-Pesa payments are temporarily unavailable. Please try again shortly or contact support.", 502)
     return err(str(msg), 502)
 
 
@@ -408,3 +412,33 @@ def admin_export():
         w.writerow([("'" + str(r.get(k)) if k in ("link", "notes") and str(r.get(k) or "")[:1] in "=+-@" else r.get(k, "")) for k in cols])
     return Response(buf.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=orders.csv"})
+
+
+@app.get("/admin/api/diagnostics")
+def admin_diag():
+    g = admin_guard()
+    if g:
+        return g
+    out = []
+
+    def chk(name, fn):
+        try:
+            ok, detail = fn()
+        except Exception as e:  # noqa: BLE001
+            ok, detail = False, str(e)[:200]
+        out.append({"name": name, "ok": bool(ok), "detail": str(detail)[:200]})
+
+    chk("Env: Supabase URL + service key", lambda: (bool(c.SB_URL and c.SB_KEY), "set" if (c.SB_URL and c.SB_KEY) else "SUPABASE_URL or SUPABASE_SERVICE_KEY is missing"))
+    chk("Database: read orders table", lambda: (c.db("GET", "orders", {"select": "id", "limit": "1"}) is not None, "connected"))
+    chk("Database: read settings table", lambda: (c.db("GET", "settings", {"select": "key", "limit": "1"}) is not None, "connected"))
+    chk("Env: Orbit key", lambda: (bool(c.ORBIT_KEY), "set" if c.ORBIT_KEY else "ORBIT_GROWTH_API_KEY is missing"))
+    chk("Orbit: services", lambda: (len(c.get_services()) > 0, f"{len(c.get_services())} services"))
+    chk("Env: Techland key", lambda: (bool(c.TL_KEY), "set" if c.TL_KEY else "TECHLAND_KEY is missing"))
+
+    def tl():
+        r = c.tl_get("diagnostic-check")
+        txt = str(r).lower()
+        bad = any(w in txt for w in ("unauthor", "invalid api", "invalid key", "forbidden"))
+        return (not bad, str(r)[:150])
+    chk("Techland: key accepted", tl)
+    return jsonify({"ok": True, "checks": out})
