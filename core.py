@@ -1,5 +1,6 @@
 """Shared helpers: Supabase, Orbit Growth, Techland STK, pricing, fulfilment."""
 import datetime
+import json
 import math
 import os
 import re
@@ -111,8 +112,47 @@ create index if not exists orders_created_idx on orders(created_at desc);
 create index if not exists orders_phone_idx on orders(phone);
 create index if not exists orders_pay_idx on orders(pay_id);
 create table if not exists settings (key text primary key, value text);
+alter table orders add column if not exists coupon text;
+alter table orders add column if not exists discount int not null default 0;
+alter table orders add column if not exists items jsonb;
+alter table orders add column if not exists refund_amount int;
+alter table orders add column if not exists refunded_at timestamptz;
+create table if not exists coupons (
+  code text primary key,
+  kind text not null default 'percent',
+  value int not null,
+  max_uses int,
+  used_count int not null default 0,
+  min_amount int not null default 0,
+  expires_at timestamptz,
+  active boolean not null default true,
+  one_per_phone boolean not null default true,
+  created_at timestamptz not null default now()
+);
+create table if not exists bundles (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  description text,
+  icon text,
+  link_label text,
+  discount int not null default 0,
+  items jsonb not null,
+  active boolean not null default true,
+  sort int not null default 0,
+  created_at timestamptz not null default now()
+);
+create table if not exists service_overrides (
+  service_id text primary key,
+  display_name text,
+  note text,
+  pinned boolean not null default false,
+  markup int
+);
+alter table service_overrides enable row level security;
 alter table orders enable row level security;
 alter table settings enable row level security;
+alter table coupons enable row level security;
+alter table bundles enable row level security;
 """
 _conn = None
 _schema_ok = False
@@ -131,7 +171,7 @@ def _clean(row):
     for k, v in row.items():
         if isinstance(v, (datetime.datetime, datetime.date)):
             v = v.isoformat()
-        elif v is not None and not isinstance(v, (str, int, float, bool)):
+        elif v is not None and not isinstance(v, (str, int, float, bool, list, dict)):
             v = str(v)          # uuid, decimal ...
         out[k] = v
     return out
@@ -195,16 +235,25 @@ def _where(params):
         elif op == "in":
             clauses.append(f"{col} = ANY(%s)")
             vals.append([x for x in val.strip("()").split(",") if x])
+        elif op == "is" and val == "null":
+            clauses.append(f"{col} IS NULL")
         else:
             raise RuntimeError("DB unsupported filter")
     return " AND ".join(clauses), vals
+
+
+def _val(v):
+    if isinstance(v, (list, dict)):
+        from psycopg2.extras import Json
+        return Json(v)
+    return v
 
 
 def db(method, table, params=None, body=None, prefer=None):
     """Small query helper: GET = select, POST = insert/upsert, PATCH = update. Always returns rows (list of dicts)."""
     params = params or {}
     t = _ident(table)
-    if t not in ("orders", "settings"):
+    if t not in ("orders", "settings", "coupons", "bundles", "service_overrides"):
         raise RuntimeError("DB unknown table")
     if method == "GET":
         sel = params.get("select", "*")
@@ -228,17 +277,22 @@ def db(method, table, params=None, body=None, prefer=None):
         if params.get("on_conflict"):
             key = _ident(params["on_conflict"])
             sql += f" ON CONFLICT ({key}) DO UPDATE SET " + ", ".join(f"{c} = EXCLUDED.{c}" for c in cols if c != key)
-        return _run(sql + " RETURNING *", [r[c] for r in rows for c in cols])
+        return _run(sql + " RETURNING *", [_val(r[c]) for r in rows for c in cols])
     if method == "PATCH":
         keys = [_ident(k) for k in body]
         sql, (w, wvals) = f"UPDATE {t} SET " + ", ".join(f"{k} = %s" for k in keys), _where(params)
         if w:
             sql += " WHERE " + w
-        return _run(sql + " RETURNING *", list(body.values()) + wvals)
+        return _run(sql + " RETURNING *", [_val(x) for x in body.values()] + wvals)
+    if method == "DELETE":
+        sql, (w, vals) = f"DELETE FROM {t}", _where(params)
+        if not w:
+            raise RuntimeError("DB refusing delete without filter")
+        return _run(sql + " WHERE " + w + " RETURNING *", vals)
     raise RuntimeError("DB unsupported method")
 
 
-DEFAULTS = {"markup": "30", "announcement": "", "maintenance": "0", "hidden": "", "channel": ""}
+DEFAULTS = {"markup": "30", "announcement": "", "maintenance": "0", "hidden": "", "channel": "", "platform_markup": "{}"}
 
 
 def get_settings():
@@ -350,19 +404,78 @@ def platform_summary(services):
     return sorted(out, key=lambda x: (x["name"] == "Other", -x["count"]))
 
 
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\u2300-\u23FF\u2190-\u21FF\uFE0F\u200D\u20E3]")
+
+
+def slugify(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+def tidy_name(name):
+    """Remove emoji and stray separators from supplier names but keep every word."""
+    parts = [re.sub(r"\s+", " ", p).strip(" -\u2013\u2014:\u2022") for p in _EMOJI.sub("", str(name)).split("|")]
+    parts = [p for p in parts if p]
+    return " | ".join(parts) if parts else str(name).strip()
+
+
+def get_overrides():
+    def load():
+        try:
+            return {r["service_id"]: r for r in db("GET", "service_overrides", {"select": "*"})}
+        except Exception:  # noqa: BLE001
+            return {}
+    return cached("overrides", 20, load)
+
+
+def display_name(x, ov=None):
+    ov = ov if ov is not None else get_overrides().get(str(x.get("service")))
+    if ov and (ov.get("display_name") or "").strip():
+        return ov["display_name"].strip()
+    return tidy_name(x.get("name", ""))
+
+
+def _platform_markups():
+    try:
+        d = json.loads(get_settings().get("platform_markup") or "{}")
+    except ValueError:
+        return {}
+    out = {}
+    for k, v in (d.items() if isinstance(d, dict) else []):
+        try:
+            out[str(k)] = float(v)
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def _mult_for(x):
+    """Markup priority: this service, then its platform, then the store-wide markup."""
+    ov = get_overrides().get(str(x.get("service")))
+    if ov and ov.get("markup") is not None:
+        m = float(ov["markup"])
+    else:
+        pm = _platform_markups().get(detect_platform(str(x.get("category") or ""), str(x.get("name") or "")))
+        m = pm if pm is not None else (_mult() / RATE_TO_KES - 1) * 100
+    return (1 + max(m, 0) / 100.0) * RATE_TO_KES
+
+
 def public_services():
-    mult, hidden, out = _mult(), _hidden(), []
+    hidden, ovs, out = _hidden(), get_overrides(), []
     for x in get_services():
         sid = str(x.get("service"))
         if sid in hidden:
             continue
         try:
             name, cat = str(x.get("name", "")), str(x.get("category") or "Other")
-            out.append({"id": sid, "name": name, "category": cat, "platform": detect_platform(cat, name),
-                        "type": detect_type(cat, name), "price": float(x["rate"]) * mult,
-                        "min": int(float(x["min"])), "max": int(float(x["max"]))})
+            ov = ovs.get(sid) or {}
+            parts = [p.strip() for p in display_name(x, ov).split("|") if p.strip()] or [name]
+            out.append({"id": sid, "name": " \u00b7 ".join(parts), "title": parts[0], "tags": parts[1:],
+                        "note": ov.get("note") or "", "pinned": bool(ov.get("pinned")), "category": cat,
+                        "platform": detect_platform(cat, name), "type": detect_type(cat, name),
+                        "price": float(x["rate"]) * _mult_for(x), "min": int(float(x["min"])), "max": int(float(x["max"]))})
         except (KeyError, TypeError, ValueError):
             continue
+    out.sort(key=lambda s: not s["pinned"])
     return out
 
 
@@ -376,8 +489,7 @@ def find_service(sid):
 
 
 def price_for(svc, qty):
-    amt = math.ceil(float(svc["rate"]) / 1000.0 * qty * _mult())
-    return max(amt, MIN_ORDER_KES)
+    return max(math.ceil(float(svc["rate"]) / 1000.0 * qty * _mult_for(svc)), MIN_ORDER_KES)
 
 
 # ---------------------------------------------------------------- Techland
@@ -415,7 +527,25 @@ def get_order(pid):
 
 
 def fulfill(o):
-    """Place the order with Orbit after payment is confirmed. Idempotent via the order's public id."""
+    """Place the order (or each bundle item) with Orbit after payment is confirmed. Idempotent per order/item."""
+    if o.get("items"):
+        items, errs = o["items"], []
+        for i, it in enumerate(items):
+            if it.get("orbit_order"):
+                continue
+            d, _ = orbit({"action": "add", "service": it["service"], "link": o["link"], "quantity": it["quantity"]},
+                         idem=f"{o['public_id']}-{i}")
+            if isinstance(d, dict) and d.get("order"):
+                it["orbit_order"] = str(d["order"])
+            else:
+                errs.append(f"{it['service']}: {str(d)[:120]}")
+        placed = ",".join(i["orbit_order"] for i in items if i.get("orbit_order"))
+        if errs:
+            rows = patch(o["id"], {"status": "paid_unfulfilled", "items": items, "orbit_order": placed or None,
+                                   "orbit_error": "; ".join(errs)[:500]})
+        else:
+            rows = patch(o["id"], {"status": "processing", "items": items, "orbit_order": placed, "orbit_error": None})
+        return rows[0] if rows else o
     d, _ = orbit({"action": "add", "service": o["service_id"], "link": o["link"], "quantity": o["quantity"]},
                  idem=o["public_id"])
     if isinstance(d, dict) and d.get("order"):
@@ -440,6 +570,11 @@ def reconcile(o):
             return rows[0] if rows else o
         rows = patch(o["id"], {"status": "paid", "receipt": p.get("receipt"), "paid_at": now()},
                      {"status": "eq.awaiting_payment"})   # atomic claim: only one caller wins
+        if rows and rows[0].get("coupon"):
+            try:
+                _run("UPDATE coupons SET used_count = used_count + 1 WHERE code = %s", [rows[0]["coupon"]])
+            except Exception:  # noqa: BLE001
+                pass
         return fulfill(rows[0]) if rows else (get_order(o["public_id"]) or o)
     if st in ("FAILED", "CANCELLED"):
         rows = patch(o["id"], {"status": "payment_failed", "pay_message": p.get("message") or st},
@@ -448,22 +583,60 @@ def reconcile(o):
     return o
 
 
+def _norm_status(raw):
+    return {"completed": "completed", "partial": "partial", "canceled": "canceled", "cancelled": "canceled",
+            "refunded": "canceled"}.get(str(raw or "").strip().lower(), "processing")
+
+
+def _orbit_statuses(ids):
+    d, _ = orbit({"action": "status", "order": ",".join(ids)})
+    out = {}
+    if isinstance(d, dict):
+        if "status" in d and len(ids) == 1:
+            out[str(ids[0])] = d
+        else:
+            out = {str(k): v for k, v in d.items() if isinstance(v, dict)}
+    return out
+
+
+def _int(x):
+    try:
+        return int(float(x))
+    except (TypeError, ValueError):
+        return None
+
+
 def refresh_orbit(o):
     if not o.get("orbit_order") or o["status"] not in ("processing", "paid", "partial"):
         return o
-    d, _ = orbit({"action": "status", "order": o["orbit_order"]})
-    if isinstance(d, dict) and "status" not in d and str(o["orbit_order"]) in d:
-        d = d[str(o["orbit_order"])]
-    raw = str(d.get("status", "")).strip() if isinstance(d, dict) else ""
+    if o.get("items"):
+        items = o["items"]
+        ids = [str(i["orbit_order"]) for i in items if i.get("orbit_order")]
+        st = _orbit_statuses(ids) if ids else {}
+        for it in items:
+            s = st.get(str(it.get("orbit_order")))
+            if s and s.get("status"):
+                it["status"], it["remains"] = str(s["status"]), _int(s.get("remains"))
+        if len(ids) < len(items):
+            rows = patch(o["id"], {"items": items})
+            return rows[0] if rows else o
+        states = [_norm_status(i.get("status")) for i in items]
+        if all(s == "completed" for s in states):
+            new = "completed"
+        elif any(s == "processing" for s in states):
+            new = "processing"
+        elif all(s == "canceled" for s in states):
+            new = "canceled"
+        else:
+            new = "partial"
+        rows = patch(o["id"], {"items": items, "status": new})
+        return rows[0] if rows else o
+    st = _orbit_statuses([str(o["orbit_order"])])
+    d = st.get(str(o["orbit_order"])) or {}
+    raw = str(d.get("status", "")).strip()
     if not raw:
         return o
-    new = {"completed": "completed", "partial": "partial", "canceled": "canceled",
-           "cancelled": "canceled", "refunded": "canceled"}.get(raw.lower(), "processing")
-    try:
-        remains = int(float(d.get("remains")))
-    except (TypeError, ValueError):
-        remains = None
-    rows = patch(o["id"], {"status": new, "orbit_status": raw, "remains": remains})
+    rows = patch(o["id"], {"status": _norm_status(raw), "orbit_status": raw, "remains": _int(d.get("remains"))})
     return rows[0] if rows else o
 
 
@@ -473,3 +646,223 @@ def stale(o, secs):
         return (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() > secs
     except Exception:
         return True
+
+
+# ---------------------------------------------------------------- quotes, coupons, bundles
+PAIDISH = ("paid", "paid_unfulfilled", "processing", "completed", "partial", "canceled", "refunded")
+
+
+def raw_price(svc, qty):
+    return math.ceil(float(svc["rate"]) / 1000.0 * qty * _mult_for(svc))
+
+
+def _parse_dt(s):
+    try:
+        return datetime.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def get_coupon(code):
+    code = re.sub(r"[^A-Z0-9_-]", "", (code or "").upper())[:20]
+    if not code:
+        return None
+    rows = db("GET", "coupons", {"code": f"eq.{code}", "select": "*"})
+    return rows[0] if rows else None
+
+
+def check_coupon(code, subtotal, phone=None):
+    cp = get_coupon(code)
+    if not cp or not cp.get("active"):
+        raise ValueError("That promo code is not valid.")
+    exp = _parse_dt(cp["expires_at"]) if cp.get("expires_at") else None
+    if exp and exp < datetime.datetime.now(datetime.timezone.utc):
+        raise ValueError("That promo code has expired.")
+    if cp.get("max_uses") is not None and cp["used_count"] >= cp["max_uses"]:
+        raise ValueError("That promo code has been fully used.")
+    if subtotal < int(cp.get("min_amount") or 0):
+        raise ValueError(f"This code needs an order of at least KES {cp['min_amount']}.")
+    if cp.get("one_per_phone") and phone:
+        used = db("GET", "orders", {"coupon": f"eq.{cp['code']}", "phone": f"eq.{phone}",
+                                    "status": "in.(" + ",".join(PAIDISH) + ")", "select": "id", "limit": "1"})
+        if used:
+            raise ValueError("You have already used this promo code.")
+    disc = subtotal * int(cp["value"]) // 100 if cp["kind"] == "percent" else min(int(cp["value"]), subtotal)
+    return {"code": cp["code"], "discount": int(disc)}
+
+
+def get_bundle(bid):
+    if not re.fullmatch(r"[0-9a-f-]{36}", str(bid)):
+        return None
+    rows = db("GET", "bundles", {"id": f"eq.{bid}", "select": "*"})
+    return rows[0] if rows else None
+
+
+def price_bundle(bd):
+    items, sub = [], 0
+    for it in bd["items"]:
+        svc = find_service(str(it["service"]))
+        if not svc:
+            raise ValueError("This bundle is temporarily unavailable.")
+        qty = int(it["quantity"])
+        if qty < int(float(svc["min"])) or qty > int(float(svc["max"])):
+            raise ValueError("This bundle is temporarily unavailable.")
+        raw = raw_price(svc, qty)
+        sub += raw
+        items.append({"service": str(svc["service"]), "name": str(svc["name"])[:120], "quantity": qty, "price": raw})
+    disc = int(bd.get("discount") or 0)
+    return {"items": items, "subtotal": sub, "total": max(math.ceil(sub * (100 - disc) / 100), MIN_ORDER_KES)}
+
+
+def build_quote(b, phone=None):
+    """Single source of truth for what a customer pays. Raises ValueError with a friendly message."""
+    items = None
+    if b.get("bundle"):
+        bd = get_bundle(str(b["bundle"]))
+        if not bd or not bd.get("active"):
+            raise ValueError("That bundle is not available.")
+        q = price_bundle(bd)
+        name, qty, sid, base, items = bd["name"], 1, "bundle", q["total"], q["items"]
+    else:
+        svc = find_service(str(b.get("service", "")))
+        if not svc:
+            raise ValueError("That service is not available.")
+        try:
+            qty = int(b.get("quantity"))
+        except (TypeError, ValueError):
+            raise ValueError("Enter a valid quantity.")
+        mn, mx = int(float(svc["min"])), int(float(svc["max"]))
+        if qty < mn or qty > mx:
+            raise ValueError(f"Quantity must be between {mn:,} and {mx:,}.")
+        name, sid, base = display_name(svc).replace(" | ", " \u00b7 ")[:200], str(svc["service"]), price_for(svc, qty)
+    code, total = None, base
+    if b.get("code"):
+        cp = check_coupon(b["code"], base, phone)
+        code, total = cp["code"], max(base - cp["discount"], MIN_ORDER_KES)
+    return {"service_id": sid, "name": name, "quantity": qty, "base": base, "discount": max(base - total, 0),
+            "total": total, "coupon": code, "items": items}
+
+
+def public_bundles():
+    out = []
+    for bd in db("GET", "bundles", {"active": "eq.true", "select": "*", "order": "sort.asc"}):
+        try:
+            q = price_bundle(bd)
+        except ValueError:
+            continue
+        out.append({"id": bd["id"], "name": bd["name"], "description": bd.get("description") or "", "icon": bd.get("icon") or "🎁",
+                    "link_label": bd.get("link_label") or "Link", "items": [{"name": i["name"], "quantity": i["quantity"]} for i in q["items"]],
+                    "subtotal": q["subtotal"], "total": q["total"]})
+    return out
+
+
+def popular_services(limit=6):
+    def load():
+        rows = _run("SELECT service_id, count(*) AS n FROM orders WHERE service_id <> 'bundle' "
+                    "AND status IN ('paid','processing','completed','partial') AND created_at > now() - interval '30 days' "
+                    "GROUP BY service_id ORDER BY n DESC LIMIT 12")
+        return [r["service_id"] for r in rows]
+    ids = cached("popular", 600, load)
+    by = {s["id"]: s for s in public_services()}
+    return [by[i] for i in ids if i in by][:limit]
+
+
+# ---------------------------------------------------------------- refunds, sync, daily summary
+def suggest_refund(o):
+    amt, st = int(o["amount"]), o["status"]
+    if st in ("canceled", "paid_unfulfilled") and not o.get("items"):
+        return amt
+    if o.get("items"):
+        items = o["items"]
+        sub = sum(int(i.get("price") or 0) for i in items) or 1
+        back = 0.0
+        for it in items:
+            price, qty = int(it.get("price") or 0), max(int(it.get("quantity") or 1), 1)
+            if not it.get("orbit_order"):
+                back += price
+            else:
+                s = _norm_status(it.get("status"))
+                if s == "canceled":
+                    back += price
+                elif s == "partial" and it.get("remains") is not None:
+                    back += price * min(it["remains"], qty) / qty
+        return int(amt * back / sub)
+    if st == "partial" and o.get("remains") is not None:
+        return int(amt * min(int(o["remains"]), int(o["quantity"])) / max(int(o["quantity"]), 1))
+    return None
+
+
+def refund_candidates():
+    return db("GET", "orders", {"status": "in.(partial,canceled,paid_unfulfilled)", "refunded_at": "is.null",
+                                "select": "*", "order": "created_at.desc", "limit": "200"})
+
+
+def sync_processing(limit=40):
+    n = 0
+    for o in db("GET", "orders", {"status": "eq.processing", "select": "*", "order": "updated_at.asc", "limit": str(limit)}):
+        try:
+            refresh_orbit(o)
+            n += 1
+        except Exception:
+            pass
+    return n
+
+
+def summary_text():
+    tz = datetime.timezone(datetime.timedelta(hours=3))
+    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = db("GET", "orders", {"created_at": f"gte.{since}", "select": "amount,status", "limit": "5000"})
+    paid = [r for r in rows if r["status"] in PAIDISH and r["status"] != "refunded"]
+    count = lambda st: len(db("GET", "orders", {"status": f"eq.{st}", "select": "id", "limit": "500"}))  # noqa: E731
+    bal, _ = orbit({"action": "balance"})
+    wallet = f"{bal.get('balance')} {bal.get('currency', '')}".strip() if isinstance(bal, dict) and bal.get("balance") is not None else "n/a"
+    lines = [f"📊 {SITE_NAME} daily summary — {datetime.datetime.now(tz).strftime('%a %d %b %Y')}",
+             f"Orders (24h): {len(rows)}  |  Paid: {len(paid)}", f"Revenue (24h): KES {sum(r['amount'] for r in paid):,}",
+             f"Orbit wallet: {wallet}", ""]
+    unf, rev, old = count("paid_unfulfilled"), count("payment_review"), len(refund_candidates())
+    if unf or rev or old:
+        lines.append("⚠️ Needs attention:")
+        if unf:
+            lines.append(f"• {unf} paid order(s) not started (check wallet / retry)")
+        if rev:
+            lines.append(f"• {rev} payment(s) under review")
+        if old:
+            lines.append(f"• {old} order(s) may need a refund")
+    else:
+        lines.append("✅ Nothing stuck.")
+    return "\n".join(lines)
+
+
+def send_summary(text):
+    sent = []
+    to, host = env("SUMMARY_EMAIL_TO"), env("SMTP_HOST")
+    if to and host:
+        try:
+            import smtplib
+            from email.message import EmailMessage
+            m = EmailMessage()
+            m["Subject"], m["To"] = f"{SITE_NAME} daily summary", to
+            m["From"] = env("SMTP_FROM") or env("SMTP_USER") or to
+            m.set_content(text)
+            port = int(env("SMTP_PORT", "587"))
+            if port == 465:
+                srv = smtplib.SMTP_SSL(host, port, timeout=20)
+            else:
+                srv = smtplib.SMTP(host, port, timeout=20)
+                srv.starttls()
+            with srv:
+                if env("SMTP_USER"):
+                    srv.login(env("SMTP_USER"), env("SMTP_PASS"))
+                srv.send_message(m)
+            sent.append("email")
+        except Exception as e:  # noqa: BLE001
+            sent.append(f"email failed: {str(e)[:80]}")
+    key = env("CALLMEBOT_APIKEY")
+    if key:
+        try:
+            r = requests.get("https://api.callmebot.com/whatsapp.php",
+                             params={"phone": env("SUMMARY_WHATSAPP", WHATSAPP), "text": text, "apikey": key}, timeout=20)
+            sent.append("whatsapp" if r.ok else f"whatsapp failed ({r.status_code})")
+        except requests.RequestException as e:
+            sent.append(f"whatsapp failed: {str(e)[:60]}")
+    return sent
