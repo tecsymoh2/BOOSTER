@@ -238,7 +238,7 @@ def db(method, table, params=None, body=None, prefer=None):
     raise RuntimeError("DB unsupported method")
 
 
-DEFAULTS = {"markup": "30", "announcement": "", "maintenance": "0", "hidden": ""}
+DEFAULTS = {"markup": "30", "announcement": "", "maintenance": "0", "hidden": "", "channel": ""}
 
 
 def get_settings():

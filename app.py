@@ -43,7 +43,7 @@ def on_error(e):
     app.logger.exception(e)
     if request.path.startswith(("/api", "/admin/api")):
         if isinstance(e, RuntimeError) and (str(e).startswith("DB")):
-            return err("Orders are temporarily unavailable (code: DB). Please contact supports.", 503)
+            return err("Orders are temporarily unavailable (code: DB). Please contact support.", 503)
         return err("Something went wrong. Please try again.", 500)
     return "Something went wrong", 500
 
@@ -80,7 +80,8 @@ def health():
 def config():
     s = c.get_settings()
     return jsonify({"announcement": s.get("announcement", ""), "maintenance": s.get("maintenance") == "1",
-                    "whatsapp": c.WHATSAPP, "min_order": c.MIN_ORDER_KES})
+                    "whatsapp": c.WHATSAPP, "min_order": c.MIN_ORDER_KES,
+                    "channel": s.get("channel", "")})
 
 
 @app.get("/api/services")
@@ -271,24 +272,30 @@ def admin_summary():
     g = admin_guard()
     if g:
         return g
+    import datetime as dt
     rows = c.db("GET", "orders", {"select": "amount,status,created_at", "order": "created_at.desc", "limit": "5000"})
-    today = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 3 * 3600))   # Nairobi (UTC+3)
-    week = time.time() - 7 * 86400
-    counts, rev_all, rev_today, rev_week = {}, 0, 0, 0
+    tz = dt.timezone(dt.timedelta(hours=3))          # Nairobi
+    today = dt.datetime.now(tz).date()
+    daily = {(today - dt.timedelta(days=n)).isoformat(): 0 for n in range(6, -1, -1)}
+    counts, rev_all, rev_today, orders_today = {}, 0, 0, 0
     for r in rows:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
+        try:
+            d = dt.datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")).astimezone(tz).date()
+        except Exception:
+            d = None
+        if d == today:
+            orders_today += 1
         if r["status"] in PAID and r["status"] != "refunded":
             rev_all += r["amount"]
-            if r["created_at"][:10] == today:
+            if d and d.isoformat() in daily:
+                daily[d.isoformat()] += r["amount"]
+            if d == today:
                 rev_today += r["amount"]
-            try:
-                import datetime as dt
-                if dt.datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")).timestamp() > week:
-                    rev_week += r["amount"]
-            except Exception:
-                pass
     bal, _ = c.orbit({"action": "balance"})
-    return jsonify({"ok": True, "counts": counts, "total": len(rows), "revenue": {"today": rev_today, "week": rev_week, "all": rev_all},
+    return jsonify({"ok": True, "counts": counts, "total": len(rows), "orders_today": orders_today,
+                    "revenue": {"today": rev_today, "week": sum(daily.values()), "all": rev_all},
+                    "daily": [{"d": k[5:], "amount": v} for k, v in daily.items()],
                     "wallet": bal if isinstance(bal, dict) else {}})
 
 
@@ -376,7 +383,10 @@ def admin_settings_set():
             raise ValueError
     except (TypeError, ValueError):
         return err("Markup must be a number between 0 and 1000")
-    c.save_settings({"markup": m, "announcement": str(b.get("announcement", ""))[:300],
+    ch = str(b["channel"]).strip() if "channel" in b else c.get_settings().get("channel", "")
+    if ch and not re.fullmatch(r"https://[\w.-]*(whatsapp\.com|wa\.me)/\S{3,200}", ch):
+        return err("Enter a valid WhatsApp link, e.g. https://whatsapp.com/channel/…")
+    c.save_settings({"channel": ch, "markup": m, "announcement": str(b.get("announcement", ""))[:300],
                      "maintenance": "1" if b.get("maintenance") else "0",
                      "hidden": re.sub(r"[^0-9,]", "", str(b.get("hidden", "")))})
     return jsonify({"ok": True})
