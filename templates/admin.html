@@ -33,6 +33,7 @@ tr.click{cursor:pointer}tr.click:hover{background:var(--bg)}.scroll{overflow-x:a
 
   <section id="t-ov">
     <div class="stats" id="stats"></div>
+    <div class="card" style="margin-bottom:14px"><strong>Revenue, last 7 days</strong><div class="bars" id="bars"></div></div>
     <div class="card"><strong>Orders by status</strong><div id="counts" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"></div></div>
     <p class="mute" style="font-size:13px">Revenue counts paid orders (excluding refunded) from the latest 5,000 orders.</p>
   </section>
@@ -56,6 +57,7 @@ tr.click{cursor:pointer}tr.click:hover{background:var(--bg)}.scroll{overflow-x:a
   <section id="t-st" class="hide"><div class="card">
     <label style="margin-top:0" for="mk">Markup on supplier price (%)</label><input id="mk" type="number" min="0" step="1">
     <label for="an">Announcement banner (leave empty for none)</label><input id="an" maxlength="300">
+    <label for="ch">WhatsApp channel link (shown to customers as "Click to join us for updates")</label><input id="ch" type="url" placeholder="https://whatsapp.com/channel/…">
     <label class="sw" style="margin-top:14px"><input type="checkbox" id="mt"><span>Maintenance mode (blocks new orders)</span></label>
     <div class="msg ok" id="sok"></div><div class="msg err" id="serr"></div>
     <button class="btn" id="ssave" style="margin-top:12px">Save settings</button>
@@ -108,8 +110,10 @@ async function loadOverview(){
   const w=d.wallet||{};$('#wallet').textContent='Orbit wallet: '+(w.balance!==undefined?w.balance+' '+(w.currency||''):'n/a');
   const s=$('#stats');s.textContent='';
   [['Revenue today',kes(d.revenue.today)],['Last 7 days',kes(d.revenue.week)],['All time',kes(d.revenue.all)],
-   ['Needs attention',(d.counts.paid_unfulfilled||0)+(d.counts.payment_review||0)]].forEach(([k,v])=>{
+   ['Orders today',d.orders_today||0],['Needs attention',(d.counts.paid_unfulfilled||0)+(d.counts.payment_review||0)]].forEach(([k,v])=>{
     const c=el('div','card stat');c.appendChild(el('small',null,k));c.appendChild(el('strong',null,v));s.appendChild(c)});
+  const bars=$('#bars');bars.textContent='';const mx=Math.max(1,...d.daily.map(x=>x.amount));
+  d.daily.forEach(x=>{const col=el('div');const i=el('i');i.style.height=Math.round(x.amount/mx*80)+'px';i.title=kes(x.amount);col.appendChild(i);col.appendChild(el('span',null,x.d));bars.appendChild(col)});
   const c=$('#counts');c.textContent='';
   Object.entries(d.counts).forEach(([k,v])=>c.appendChild(el('span','badge b-'+k,pretty(k)+': '+v)));
 }
@@ -152,6 +156,8 @@ function detail(o){
   btn('Refresh from supplier',()=>act('refresh'));
   if(['paid','paid_unfulfilled'].includes(o.status)&&!o.orbit_order)btn('Retry placing order',()=>act('retry'),'');
   if(o.orbit_order)btn('Request supplier cancel',()=>{if(confirm('Request cancellation at the supplier?'))act('cancel')},'danger');
+  const wa=el('a','btn sm ghost','💬 WhatsApp customer');wa.target='_blank';wa.rel='noopener';
+  wa.href='https://wa.me/'+o.phone+'?text='+encodeURIComponent('Hi, about your order '+o.public_id+' on {{ site }}: ');a.appendChild(wa);
   b.appendChild(a);
   b.appendChild(el('label',null,'Set status'));
   const sel=el('select');ST.forEach(s=>{const op=el('option',null,pretty(s));op.value=s;if(s===o.status)op.selected=true;sel.appendChild(op)});
@@ -177,7 +183,7 @@ function renderSv(){
 }
 async function saveHidden(){
   const cur=(await api('/admin/api/settings')).d.settings;
-  const {ok,d}=await api('/admin/api/settings',{markup:cur.markup,announcement:cur.announcement,maintenance:cur.maintenance==='1',
+  const {ok,d}=await api('/admin/api/settings',{markup:cur.markup,announcement:cur.announcement,channel:cur.channel||'',maintenance:cur.maintenance==='1',
     hidden:SV.filter(s=>s.hidden).map(s=>s.id).join(',')});
   toast(ok?'Saved':(d.error||'Failed'));
 }
@@ -186,11 +192,11 @@ $('#sq').oninput=()=>{svShown=50;renderSv()};$('#smore').onclick=()=>{svShown+=5
 let hiddenCache='';
 async function loadSettings(){
   const {d}=await api('/admin/api/settings');const s=d.settings;
-  $('#mk').value=s.markup;$('#an').value=s.announcement;$('#mt').checked=s.maintenance==='1';hiddenCache=s.hidden;
+  $('#mk').value=s.markup;$('#an').value=s.announcement;$('#ch').value=s.channel||'';$('#mt').checked=s.maintenance==='1';hiddenCache=s.hidden;
 }
 $('#ssave').onclick=async()=>{
   $('#sok').textContent='';$('#serr').textContent='';
-  const {ok,d}=await api('/admin/api/settings',{markup:$('#mk').value,announcement:$('#an').value,maintenance:$('#mt').checked,hidden:hiddenCache});
+  const {ok,d}=await api('/admin/api/settings',{markup:$('#mk').value,announcement:$('#an').value,channel:$('#ch').value.trim(),maintenance:$('#mt').checked,hidden:hiddenCache});
   if(ok)$('#sok').textContent='Saved. Prices update on the site within about 20 seconds.';else $('#serr').textContent=d.error||'Failed';
 };
 $('#diag').onclick=async()=>{

@@ -6,7 +6,10 @@
 <title>{% block title %}{{ site }} — Fast social media boosts, pay with M-Pesa{% endblock %}</title>
 <meta name="description" content="Order social media growth services in seconds. No sign-up, pay securely with M-Pesa STK push.">
 <meta name="theme-color" content="#0b3d2e">
-<script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<script>(function(){try{var th=localStorage.getItem("theme");if(th)document.documentElement.dataset.theme=th}catch(e){}})()</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E⚡%3C/text%3E%3C/svg%3E">
+<meta property="og:title" content="{{ site }} — Fast social media boosts">
+<meta property="og:description" content="Order in seconds. No sign-up. Pay with M-Pesa.">
 <style>{% include "_style.html" %}</style>
 </head>
 <body>
@@ -34,6 +37,13 @@ const $=s=>document.querySelector(s);
 function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';setTimeout(()=>e.style.display='none',2600)}
 document.querySelectorAll('.modal').forEach(m=>{m.addEventListener('click',e=>{if(e.target===m||e.target.hasAttribute('data-close'))m.classList.remove('open')})});
 document.querySelectorAll('[data-theme-toggle]').forEach(b=>b.onclick=()=>{const d=document.documentElement,dark=(d.dataset.theme||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'))==='dark';d.dataset.theme=dark?'light':'dark';try{localStorage.setItem('theme',d.dataset.theme)}catch(e){}});
+window.CFGP=fetch('/api/config').then(r=>r.json()).catch(()=>({}));
+CFGP.then(d=>{
+  const bn=$('#banner');
+  if(bn){if(d.maintenance){bn.textContent='The store is temporarily closed. You can browse but cannot order right now.';bn.style.display='block'}
+    else if(d.announcement){bn.textContent=d.announcement;bn.style.display='block'}}
+  if(d.channel)document.querySelectorAll('[data-channel]').forEach(a=>{a.href=d.channel;a.style.display=''});
+});
 $('#fab').onclick=()=>$('#supportModal').classList.add('open');
 document.querySelectorAll('[data-support]').forEach(b=>b.onclick=()=>$('#supportModal').classList.add('open'));
 $('#sSend').onclick=()=>{

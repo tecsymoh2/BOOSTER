@@ -2,46 +2,79 @@
 {% block title %}Track order — {{ site }}{% endblock %}
 {% block body %}
 {% include "_nav.html" %}
-<main class="wrap section" style="max-width:600px">
+<main class="wrap section" style="max-width:620px">
   <h2>Track your order</h2><p class="sub">Enter the Order ID you received after paying.</p>
   <div class="card">
     <label for="tid" style="margin-top:0">Order ID</label>
-    <input id="tid" maxlength="8" placeholder="e.g. AB12CD34" value="{{ pid }}" style="text-transform:uppercase">
+    <input id="tid" maxlength="8" placeholder="e.g. AB12CD34" value="{{ pid }}" style="text-transform:uppercase" autocomplete="off">
     <button class="btn block" id="go" style="margin-top:12px">Check status</button>
     <div class="msg err" id="terr"></div>
   </div>
   <div id="res" style="margin-top:16px"></div>
-  <div id="recent" style="margin-top:22px"></div>
+  <a class="chan" data-channel href="#" target="_blank" rel="noopener" style="display:none">
+    <span class="chi">📣</span><span><b>Click to join us for updates</b><small>Get delivery news and offers on our WhatsApp channel</small></span><span class="go">Join →</span></a>
+  <div id="recent" style="margin-top:6px"></div>
 </main>
 {% include "_footer.html" %}
 {% endblock %}
 {% block scripts %}
 <script>
-const LABEL={awaiting_payment:['Waiting for payment',1],payment_failed:['Payment failed',0],payment_review:['Payment under review',1],
- paid:['Payment received',2],paid_unfulfilled:['Payment received, starting soon',2],processing:['In progress',3],completed:['Completed',4],
- partial:['Partially completed',4],canceled:['Cancelled',0],refunded:['Refunded',0]};
-function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
-let t=null;
-async function load(id){
-  clearTimeout(t);$('#terr').textContent='';
-  const r=await fetch('/api/order/'+encodeURIComponent(id));const d=await r.json().catch(()=>({}));
-  const box=$('#res');box.textContent='';
-  if(!r.ok){$('#terr').textContent=d.error||'Order not found.';return}
-  const o=d.order,[lab,step]=LABEL[o.status]||[o.status,1];
+const WA='{{ whatsapp }}';
+const LABEL={
+ awaiting_payment:['Waiting for payment',1,'Enter your M-Pesa PIN on the prompt we sent to your phone.'],
+ payment_failed:['Payment failed',0,'The payment was cancelled or did not go through. You can place the order again.'],
+ payment_review:['Payment under review',1,'We are verifying your payment. Contact support if this takes long.'],
+ paid:['Payment received',2,'Payment confirmed. We are placing your order now.'],
+ paid_unfulfilled:['Payment received',2,'Payment confirmed. We are starting your order manually. Contact support if it takes over an hour.'],
+ processing:['In progress',3,'Your order is being delivered. Keep your link public until it finishes.'],
+ completed:['Completed',4,'Done! Thank you for your order.'],
+ partial:['Partially completed',4,'Part of your order was delivered. Contact support about the remainder.'],
+ canceled:['Cancelled',0,'This order was cancelled. Contact support with your Order ID.'],
+ refunded:['Refunded',0,'This order was refunded to your M-Pesa.']};
+function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e}
+let refreshTimer=null;
+async function load(id,quiet){
+  clearTimeout(refreshTimer);
+  const err=$('#terr'),btn=$('#go');err.textContent='';
+  if(!quiet){btn.disabled=true;btn.textContent='Checking…'}
+  try{
+    const r=await fetch('/api/order/'+encodeURIComponent(id));
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok||!d.order){if(!quiet){$('#res').textContent=''}err.textContent=d.error||'Order not found. Check the ID and try again.';return}
+    render(d.order);
+    if(['awaiting_payment','paid','processing'].includes(d.order.status))
+      refreshTimer=setTimeout(()=>load(id,true),d.order.status==='awaiting_payment'?5000:15000);
+    try{history.replaceState(null,'','/track/'+d.order.public_id)}catch(e){}
+  }catch(e){err.textContent='Could not reach the server. Check your connection and try again.'}
+  finally{btn.disabled=false;btn.textContent='Check status'}
+}
+function render(o){
+  const info=LABEL[o.status]||[o.status,1,''],lab=info[0],step=info[1],box=$('#res');box.textContent='';
   const c=el('div','card');
   const h=el('div');h.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:8px';
-  h.appendChild(el('strong',null,'Order '+o.public_id));const b=el('span','badge b-'+o.status,lab);h.appendChild(b);c.appendChild(h);
+  h.appendChild(el('strong',null,'Order '+o.public_id));h.appendChild(el('span','badge b-'+o.status,lab));c.appendChild(h);
   const tl=el('div','tl');for(let i=1;i<=4;i++)tl.appendChild(el('i',i<=step?'on':''));c.appendChild(tl);
-  const dl=el('dl','kv');
-  [['Service',o.service],['Quantity',Number(o.quantity).toLocaleString()],['Amount','KES '+o.amount.toLocaleString()],['Link',o.link],
+  const tn=el('div','tlab');['Payment','Confirmed','In progress','Done'].forEach((n,i)=>tn.appendChild(el('span',i+1<=step?'on':'',n)));c.appendChild(tn);
+  if(info[2])c.appendChild(el('p','msg',info[2]));
+  if(o.status==='payment_failed'&&o.message)c.appendChild(el('p','msg err',o.message));
+  if(['processing','partial'].includes(o.status)&&o.remains!=null&&o.quantity>0){
+    const pct=Math.max(0,Math.min(100,Math.round((o.quantity-o.remains)/o.quantity*100)));
+    const pb=el('div','pbar');const bar=el('i');bar.style.width=pct+'%';pb.appendChild(bar);c.appendChild(pb);
+    c.appendChild(el('div','mute',pct+'% delivered ('+(o.quantity-o.remains).toLocaleString()+' of '+Number(o.quantity).toLocaleString()+')'));
+  }
+  const dl=el('dl','kv');dl.style.marginTop='14px';
+  [['Service',o.service],['Quantity',Number(o.quantity).toLocaleString()],['Amount','KES '+Number(o.amount).toLocaleString()],['Link',o.link],
    ['M-Pesa',o.phone],['Receipt',o.receipt||'—'],['Placed',new Date(o.created_at).toLocaleString()]].forEach(([k,v])=>{dl.appendChild(el('dt',null,k));dl.appendChild(el('dd',null,v))});
   c.appendChild(dl);
-  if(o.message)c.appendChild(el('p','msg err',o.message));
-  if(o.status==='paid_unfulfilled')c.appendChild(el('p','msg mute','Your payment is safe. We are starting your order manually. Contact support if it takes over an hour.'));
-  box.appendChild(c);
-  if(['awaiting_payment','paid','processing'].includes(o.status))t=setTimeout(()=>load(id),8000);
+  const a=el('div','acts');
+  const rf=el('button','btn ghost sm','↻ Refresh');rf.onclick=()=>load(o.public_id);a.appendChild(rf);
+  const cp=el('button','btn ghost sm','Copy link');cp.onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(location.origin+'/track/'+o.public_id).then(()=>{cp.textContent='Copied ✓'})};a.appendChild(cp);
+  const hp=el('a','btn ghost sm','💬 Get help');hp.target='_blank';hp.rel='noopener';
+  hp.href='https://wa.me/'+WA+'?text='+encodeURIComponent('Hi, I need help with order '+o.public_id+' ('+lab+').');a.appendChild(hp);
+  const ag=el('a','btn sm','Order again');ag.href='/#services';a.appendChild(ag);
+  c.appendChild(a);box.appendChild(c);
 }
-$('#go').onclick=()=>{const v=$('#tid').value.trim().toUpperCase();if(v)load(v)};
+$('#go').onclick=()=>{const v=$('#tid').value.trim().toUpperCase();if(!v){$('#terr').textContent='Enter your Order ID.';return}load(v)};
 $('#tid').addEventListener('keydown',e=>{if(e.key==='Enter')$('#go').click()});
 if($('#tid').value)load($('#tid').value);
 try{const a=JSON.parse(localStorage.getItem('recent')||'[]');if(a.length){const r=$('#recent');r.appendChild(el('strong',null,'Your recent orders on this device'));

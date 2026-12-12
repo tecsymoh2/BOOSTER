@@ -100,11 +100,7 @@ async function j(u,o){const r=await fetch(u,o);const d=await r.json().catch(()=>
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 
 $('#tf').onsubmit=e=>{e.preventDefault();const v=$('#tq').value.trim();if(v)location.href='/track/'+encodeURIComponent(v.toUpperCase())};
-j('/api/config').then(({d})=>{
-  MINORD=d.min_order||1;const b=$('#banner');
-  if(d.maintenance){b.textContent='The store is temporarily closed. You can browse but cannot order right now.';b.style.display='block'}
-  else if(d.announcement){b.textContent=d.announcement;b.style.display='block'}
-});
+CFGP.then(d=>{MINORD=d.min_order||1});
 j('/api/services').then(({ok,d})=>{
   if(!ok){$('#plats').textContent='Services are temporarily unavailable. Please refresh in a moment.';return}
   ALL=d.services;PLATS=d.platforms;drawPlats();fromHash();
@@ -207,6 +203,7 @@ function done(id,kind,msg){
   v.appendChild(el('p','mute',{ok:'Your order is being processed.',
     fail:(msg||'The payment was cancelled or failed.')+' You have not been charged for a completed order.',
     wait:'We have not received confirmation yet. If you entered your PIN, check Track order in a minute.'}[kind]));
+  if(kind==='ok'){v.appendChild(el('p','msg ok','Taking you to your tracking page…'));setTimeout(()=>{location.href='/track/'+id},2500)}
   if(kind!=='fail'){
     const idb=el('div','total');idb.appendChild(el('span',null,'Order ID'));idb.appendChild(el('span',null,id));v.appendChild(idb);
     const cp=el('button','btn ghost block','Copy Order ID');cp.style.marginBottom='8px';
