@@ -1,6 +1,5 @@
 {% extends "base.html" %}
 {% block title %}Track order — {{ site }}{% endblock %}
-{% block head %}<meta name="robots" content="noindex">{% endblock %}
 {% block body %}
 {% include "_nav.html" %}
 <main class="wrap section" style="max-width:620px">
@@ -31,7 +30,7 @@ const LABEL={
  completed:['Completed',4,'Done! Thank you for your order.'],
  partial:['Partially completed',4,'Part of your order was delivered. Contact support about the remainder.'],
  canceled:['Cancelled',0,'This order was cancelled. Contact support with your Order ID.'],
- refunded:['Refunded',0,'This order was refunded to your M-Pesa number.']};
+ refunded:['Refunded',0,'This order was refunded to your M-Pesa.']};
 function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e}
 let refreshTimer=null;
 async function load(id,quiet){
@@ -64,19 +63,9 @@ function render(o){
     c.appendChild(el('div','mute',pct+'% delivered ('+(o.quantity-o.remains).toLocaleString()+' of '+Number(o.quantity).toLocaleString()+')'));
   }
   const dl=el('dl','kv');dl.style.marginTop='14px';
-  const rows=[['Service',o.service]];
-  if(!(o.items&&o.items.length))rows.push(['Quantity',Number(o.quantity).toLocaleString()]);
-  rows.push(['Amount','KES '+Number(o.amount).toLocaleString()]);
-  if(o.discount>0)rows.push(['Promo',(o.coupon||'Discount')+' (−KES '+Number(o.discount).toLocaleString()+')']);
-  rows.push(['Link',o.link],['M-Pesa',o.phone],['Receipt',o.receipt||'—'],['Placed',new Date(o.created_at).toLocaleString()]);
-  rows.forEach(([k,v])=>{dl.appendChild(el('dt',null,k));dl.appendChild(el('dd',null,v))});
+  [['Service',o.service],['Quantity',Number(o.quantity).toLocaleString()],['Amount','KES '+Number(o.amount).toLocaleString()],['Link',o.link],
+   ['M-Pesa',o.phone],['Receipt',o.receipt||'—'],['Placed',new Date(o.created_at).toLocaleString()]].forEach(([k,v])=>{dl.appendChild(el('dt',null,k));dl.appendChild(el('dd',null,v))});
   c.appendChild(dl);
-  if(o.items&&o.items.length){
-    c.appendChild(el('strong',null,'In this bundle')).style.cssText='display:block;margin-top:14px';
-    o.items.forEach(i=>{const r=el('div','msg');r.style.cssText='display:flex;justify-content:space-between;gap:10px;margin-top:6px';
-      r.appendChild(el('span',null,Number(i.quantity).toLocaleString()+' × '+i.name));r.appendChild(el('span','badge',i.status||'Queued'));c.appendChild(r)});
-  }
-  if(o.status==='refunded'&&o.refund_amount)c.appendChild(el('p','msg ok','KES '+Number(o.refund_amount).toLocaleString()+' was refunded to your M-Pesa.'));
   const a=el('div','acts');
   const rf=el('button','btn ghost sm','↻ Refresh');rf.onclick=()=>load(o.public_id);a.appendChild(rf);
   const cp=el('button','btn ghost sm','Copy link');cp.onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(location.origin+'/track/'+o.public_id).then(()=>{cp.textContent='Copied ✓'})};a.appendChild(cp);
