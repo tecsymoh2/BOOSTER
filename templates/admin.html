@@ -28,13 +28,19 @@ tr.click{cursor:pointer}tr.click:hover{background:var(--bg)}.scroll{overflow-x:a
     <div class="row" style="flex:none"><span class="badge" id="wallet">Wallet …</span><button class="btn ghost sm" id="logout">Sign out</button></div></div>
   <div class="tabs">
     <button class="btn sm" data-tab="ov">Overview</button><button class="btn ghost sm" data-tab="or">Orders</button>
-    <button class="btn ghost sm" data-tab="sv">Services</button><button class="btn ghost sm" data-tab="st">Settings</button>
+    <button class="btn ghost sm" data-tab="rf">Refunds</button><button class="btn ghost sm" data-tab="cp">Coupons</button>
+    <button class="btn ghost sm" data-tab="bd">Bundles</button><button class="btn ghost sm" data-tab="sv">Services</button><button class="btn ghost sm" data-tab="st">Settings</button>
   </div>
 
   <section id="t-ov">
     <div class="stats" id="stats"></div>
     <div class="card" style="margin-bottom:14px"><strong>Revenue, last 7 days</strong><div class="bars" id="bars"></div></div>
     <div class="card"><strong>Orders by status</strong><div id="counts" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"></div></div>
+    <div class="card" style="margin-top:14px"><strong>Daily summary</strong>
+      <p class="mute" style="font-size:13px;margin:4px 0 8px">Sent automatically every evening if email or WhatsApp is set up. Preview or send it now:</p>
+      <div class="acts"><button class="btn ghost sm" id="sumBtn">Preview &amp; send now</button><button class="btn ghost sm" id="syncBtn">↻ Sync delivery status</button></div>
+      <pre id="sumOut" class="msg" style="white-space:pre-wrap;font-family:inherit"></pre>
+    </div>
     <p class="mute" style="font-size:13px">Revenue counts paid orders (excluding refunded) from the latest 5,000 orders.</p>
   </section>
 
@@ -50,12 +56,44 @@ tr.click{cursor:pointer}tr.click:hover{background:var(--bg)}.scroll{overflow-x:a
 
   <section id="t-sv" class="hide">
     <div class="row" style="margin-bottom:12px"><input id="sq" placeholder="Search services…"></div>
-    <div class="card scroll"><table><thead><tr><th>ID</th><th>Name</th><th>Cost</th><th>Price</th><th>Shown</th></tr></thead><tbody id="srows"></tbody></table></div>
+    <div class="card scroll"><table><thead><tr><th>ID</th><th>Name</th><th>Cost</th><th>Price</th><th>Shown</th><th></th></tr></thead><tbody id="srows"></tbody></table></div>
     <div class="row" style="margin-top:12px"><button class="btn ghost sm" id="smore">Show more</button></div>
   </section>
 
+  <section id="t-rf" class="hide">
+    <p class="mute" style="font-size:13px">Orders that may need money returned: cancelled, partly delivered, or paid but not started. Send the refund on M-Pesa yourself, then tap <b>Mark refunded</b>.</p>
+    <div id="rlist"></div>
+  </section>
+
+  <section id="t-cp" class="hide">
+    <div class="card" style="margin-bottom:14px"><strong>New promo code</strong>
+      <div class="row" style="margin-top:8px"><input id="cpCode" placeholder="Code e.g. WELCOME10" maxlength="20" style="text-transform:uppercase">
+        <select id="cpKind"><option value="percent">Percent off (%)</option><option value="fixed">Fixed amount off (KES)</option></select>
+        <input id="cpVal" type="number" min="1" placeholder="Value"></div>
+      <div class="row" style="margin-top:8px"><input id="cpMax" type="number" min="1" placeholder="Max uses (blank = unlimited)">
+        <input id="cpMin" type="number" min="0" placeholder="Min order KES (optional)"><input id="cpExp" type="date" aria-label="Expiry date"></div>
+      <label class="sw"><input type="checkbox" id="cpOne" checked><span>One use per phone number</span></label>
+      <div class="msg err" id="cpErr"></div><button class="btn sm" id="cpAdd" style="margin-top:10px">Create code</button>
+    </div>
+    <div class="card scroll"><table><thead><tr><th>Code</th><th>Discount</th><th>Used</th><th>Expires</th><th></th></tr></thead><tbody id="cprows"></tbody></table></div>
+  </section>
+
+  <section id="t-bd" class="hide">
+    <div class="card" style="margin-bottom:14px"><strong>New bundle</strong>
+      <p class="mute" style="font-size:13px;margin:4px 0 0">All items in a bundle go to the same link, so pick services that share one (for example views + likes + shares for the same video). Find service IDs in the Services tab.</p>
+      <div class="row" style="margin-top:8px"><input id="bdName" placeholder="Name e.g. Instagram Starter Pack" maxlength="80"><input id="bdIcon" placeholder="Icon emoji" maxlength="4" style="max-width:110px"></div>
+      <input id="bdDesc" placeholder="Short description (optional)" maxlength="200" style="margin-top:8px">
+      <div class="row" style="margin-top:8px"><input id="bdLink" placeholder="Link label e.g. Post link" maxlength="40"><input id="bdDisc" type="number" min="0" max="90" placeholder="Bundle discount % (optional)"></div>
+      <label for="bdItems">Items, one per line as <b>serviceID:quantity</b></label>
+      <textarea id="bdItems" rows="4" placeholder="123:1000&#10;456:500"></textarea>
+      <div class="msg err" id="bdErr"></div><button class="btn sm" id="bdAdd" style="margin-top:10px">Create bundle</button>
+    </div>
+    <div id="bdlist"></div>
+  </section>
+
   <section id="t-st" class="hide"><div class="card">
-    <label style="margin-top:0" for="mk">Markup on supplier price (%)</label><input id="mk" type="number" min="0" step="1">
+    <label style="margin-top:0" for="mk">Markup on supplier price (%) — store-wide default</label><input id="mk" type="number" min="0" step="1">
+    <label>Markup per platform (%) — leave blank to use the default</label><div id="pmBox" class="row" style="gap:8px"></div>
     <label for="an">Announcement banner (leave empty for none)</label><input id="an" maxlength="300">
     <label for="ch">WhatsApp channel link (shown to customers as "Click to join us for updates")</label><input id="ch" type="url" placeholder="https://whatsapp.com/channel/…">
     <label class="sw" style="margin-top:14px"><input type="checkbox" id="mt"><span>Maintenance mode (blocks new orders)</span></label>
@@ -99,8 +137,8 @@ $('#logout').onclick=async()=>{await api('/admin/logout',{});showLogin()};
 
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('[data-tab]').forEach(x=>x.className='btn ghost sm');b.className='btn sm';
-  ['ov','or','sv','st'].forEach(t=>$('#t-'+t).classList.toggle('hide',t!==b.dataset.tab));
-  ({ov:loadOverview,or:()=>{page=0;loadOrders()},sv:loadServices,st:loadSettings})[b.dataset.tab]();
+  ['ov','or','rf','cp','bd','sv','st'].forEach(t=>$('#t-'+t).classList.toggle('hide',t!==b.dataset.tab));
+  ({ov:loadOverview,or:()=>{page=0;loadOrders()},rf:loadRefunds,cp:loadCoupons,bd:loadBundles,sv:loadServices,st:loadSettings})[b.dataset.tab]();
 });
 const kes=n=>'KES '+Number(n||0).toLocaleString();
 const pretty=s=>s.replace(/_/g,' ');
@@ -144,8 +182,10 @@ function detail(o){
   [['Status',pretty(o.status)],['Service',o.service_id+' · '+o.service_name],['Quantity',o.quantity],['Amount',kes(o.amount)],['Phone',o.phone],
    ['Link',o.link],['Receipt',o.receipt||'—'],['Pay message',o.pay_message||'—'],['Supplier order',o.orbit_order||'—'],
    ['Supplier status',(o.orbit_status||'—')+(o.remains!=null?' · remains '+o.remains:'')],['Supplier error',o.orbit_error||'—'],
-   ['Placed',new Date(o.created_at).toLocaleString()],['Notes',o.notes||'—']].forEach(([k,v])=>{dl.appendChild(el('dt',null,k));dl.appendChild(el('dd',null,v))});
+   ['Promo',o.coupon?o.coupon+' (−KES '+o.discount+')':'—'],['Refunded',o.refund_amount?'KES '+o.refund_amount:'—'],['Placed',new Date(o.created_at).toLocaleString()],['Notes',o.notes||'—']].forEach(([k,v])=>{dl.appendChild(el('dt',null,k));dl.appendChild(el('dd',null,v))});
   b.appendChild(dl);
+  if(o.items&&o.items.length){b.appendChild(el('strong',null,'Bundle items')).style.cssText='display:block;margin-top:12px';
+    o.items.forEach(i=>b.appendChild(el('div','msg',i.quantity+' × '+i.name+' — '+(i.orbit_order?('#'+i.orbit_order+' · '+(i.status||'queued')):'not placed'))))}
   const a=el('div','acts');
   const act=async(action,value,msg)=>{
     const {ok,d}=await api(`/admin/api/orders/${o.id}/action`,{action,value});
@@ -154,7 +194,9 @@ function detail(o){
   const btn=(t,f,c)=>{const x=el('button','btn sm '+(c||'ghost'),t);x.onclick=f;a.appendChild(x)};
   btn('Re-check payment',()=>act('check_payment'));
   btn('Refresh from supplier',()=>act('refresh'));
-  if(['paid','paid_unfulfilled'].includes(o.status)&&!o.orbit_order)btn('Retry placing order',()=>act('retry'),'');
+  if(['paid','paid_unfulfilled'].includes(o.status)&&(!o.orbit_order||(o.items&&o.items.length)))btn('Retry placing order',()=>act('retry'),'');
+  if(o.status!=='refunded'&&['partial','canceled','paid_unfulfilled','processing','completed'].includes(o.status))btn('Mark refunded…',async()=>{
+    const v=prompt('Refund amount in KES (after you have sent it on M-Pesa)',o.suggested_refund||o.amount);if(v)act('refund',v,'Marked refunded')},'');
   if(o.orbit_order)btn('Request supplier cancel',()=>{if(confirm('Request cancellation at the supplier?'))act('cancel')},'danger');
   const wa=el('a','btn sm ghost','💬 WhatsApp customer');wa.target='_blank';wa.rel='noopener';
   wa.href='https://wa.me/'+o.phone+'?text='+encodeURIComponent('Hi, about your order '+o.public_id+' on {{ site }}: ');a.appendChild(wa);
@@ -173,13 +215,34 @@ let SV=[],svShown=50;
 async function loadServices(){const {d}=await api('/admin/api/services');SV=d.services||[];svShown=50;renderSv()}
 function renderSv(){
   const q=$('#sq').value.toLowerCase(),tb=$('#srows');tb.textContent='';
-  const f=SV.filter(s=>!q||(s.name+' '+s.category+' '+s.id).toLowerCase().includes(q));
+  const f=SV.filter(s=>!q||(s.name+' '+s.display+' '+s.category+' '+s.platform+' '+s.id).toLowerCase().includes(q));
   f.slice(0,svShown).forEach(s=>{
-    const tr=el('tr');[s.id,s.name.slice(0,60),s.cost.toFixed(2),s.price.toFixed(2)].forEach(v=>tr.appendChild(el('td',null,v)));
+    const tr=el('tr');
+    [s.id,(s.pinned?'⭐ ':'')+s.display.slice(0,70)+(s.custom_name||s.note||s.markup!=null?' ✏️':''),s.cost.toFixed(2),s.price.toFixed(2)].forEach(v=>tr.appendChild(el('td',null,v)));
     const td=el('td'),cb=el('input');cb.type='checkbox';cb.checked=!s.hidden;cb.style.width='20px';
-    cb.onchange=async()=>{s.hidden=!cb.checked;await saveHidden()};td.appendChild(cb);tr.appendChild(td);tb.appendChild(tr);
+    cb.onchange=async()=>{s.hidden=!cb.checked;await saveHidden()};td.appendChild(cb);tr.appendChild(td);
+    const te=el('td'),eb=el('button','btn ghost sm','Edit');eb.onclick=()=>editService(s);te.appendChild(eb);tr.appendChild(te);tb.appendChild(tr);
   });
   $('#smore').classList.toggle('hide',f.length<=svShown);
+}
+function editService(s){
+  const b=$('#dbody');b.textContent='';
+  b.appendChild(el('h3',null,'Edit service #'+s.id));
+  b.appendChild(el('div','msg mute','Supplier name: '+s.name));
+  b.appendChild(el('label',null,'Name shown to customers (use | to add tags, e.g. Followers | HQ | Fast)'));
+  const nm=el('input');nm.value=s.custom_name||'';nm.placeholder=s.display;nm.maxLength=150;b.appendChild(nm);
+  b.appendChild(el('label',null,'Note shown on the card (e.g. Starts in 5-30 min)'));
+  const nt=el('input');nt.value=s.note||'';nt.maxLength=80;b.appendChild(nt);
+  b.appendChild(el('label',null,'Markup % for this service only (blank = platform or store default)'));
+  const mk=el('input');mk.type='number';mk.min=0;mk.value=s.markup==null?'':s.markup;b.appendChild(mk);
+  const pl=el('label','sw');pl.style.marginTop='14px';const pc=el('input');pc.type='checkbox';pc.checked=s.pinned;pl.appendChild(pc);pl.appendChild(el('span',null,'⭐ Pin to the top as Recommended'));b.appendChild(pl);
+  b.appendChild(el('div','msg mute','Current customer price: KES '+s.price.toFixed(2)+' per 1000 (cost KES '+s.cost.toFixed(2)+')'));
+  const er=el('div','msg err');b.appendChild(er);
+  const a=el('div','acts');
+  const sv=el('button','btn sm','Save');sv.onclick=async()=>{const r=await api('/admin/api/services/override',{id:s.id,display_name:nm.value,note:nt.value,markup:mk.value,pinned:pc.checked});
+    if(!r.ok)return er.textContent=r.d.error||'Failed';$('#dm').classList.remove('open');toast('Saved');loadServices()};a.appendChild(sv);
+  const rs=el('button','btn ghost sm','Reset to default');rs.onclick=async()=>{await api('/admin/api/services/override',{id:s.id,reset:true});$('#dm').classList.remove('open');toast('Reset');loadServices()};a.appendChild(rs);
+  b.appendChild(a);$('#dm').classList.add('open');
 }
 async function saveHidden(){
   const cur=(await api('/admin/api/settings')).d.settings;
@@ -193,16 +256,84 @@ let hiddenCache='';
 async function loadSettings(){
   const {d}=await api('/admin/api/settings');const s=d.settings;
   $('#mk').value=s.markup;$('#an').value=s.announcement;$('#ch').value=s.channel||'';$('#mt').checked=s.maintenance==='1';hiddenCache=s.hidden;
+  let pm={};try{pm=JSON.parse(s.platform_markup||'{}')}catch(e){}
+  const box=$('#pmBox');box.textContent='';
+  (d.platforms||[]).forEach(n=>{const w=el('div');w.style.cssText='flex:1 1 130px';w.appendChild(el('small','mute',n));
+    const i=el('input');i.type='number';i.min=0;i.placeholder='default';i.dataset.pm=n;i.value=pm[n]==null?'':pm[n];w.appendChild(i);box.appendChild(w)});
 }
 $('#ssave').onclick=async()=>{
   $('#sok').textContent='';$('#serr').textContent='';
-  const {ok,d}=await api('/admin/api/settings',{markup:$('#mk').value,announcement:$('#an').value,channel:$('#ch').value.trim(),maintenance:$('#mt').checked,hidden:hiddenCache});
+  const {ok,d}=await api('/admin/api/settings',{markup:$('#mk').value,announcement:$('#an').value,channel:$('#ch').value.trim(),maintenance:$('#mt').checked,hidden:hiddenCache,platform_markup:Object.fromEntries([...document.querySelectorAll('[data-pm]')].map(i=>[i.dataset.pm,i.value]))});
   if(ok)$('#sok').textContent='Saved. Prices update on the site within about 20 seconds.';else $('#serr').textContent=d.error||'Failed';
 };
 $('#diag').onclick=async()=>{
   const box=$('#dout');box.textContent='Checking…';
   const {d}=await api('/admin/api/diagnostics');box.textContent='';
   (d.checks||[]).forEach(c=>{const r=el('div','msg '+(c.ok?'ok':'err'),(c.ok?'✅ ':'❌ ')+c.name+' — '+c.detail);box.appendChild(r)});
+};
+
+$('#sumBtn').onclick=async()=>{const out=$('#sumOut');out.textContent='Working…';
+  const {d}=await api('/admin/api/summary/send',{});
+  out.textContent=(d.text||'')+'\n\nSent via: '+((d.sent&&d.sent.length)?d.sent.join(', '):'nothing (set up email or WhatsApp in your environment variables)');
+  if(d.text){const a=el('a','btn sm ghost','Share on WhatsApp');a.href='https://wa.me/'+d.whatsapp+'?text='+encodeURIComponent(d.text);a.target='_blank';a.rel='noopener';a.style.marginTop='8px';out.appendChild(document.createElement('br'));out.appendChild(a)}};
+$('#syncBtn').onclick=async()=>{toast('Syncing…');const {d}=await api('/admin/api/sync',{});toast('Checked '+(d.checked||0)+' orders');loadOverview()};
+
+async function loadRefunds(){
+  const {d}=await api('/admin/api/refunds');const box=$('#rlist');box.textContent='';
+  if(!(d.orders||[]).length){box.appendChild(el('div','card mute','Nothing to refund 🎉'));return}
+  d.orders.forEach(o=>{
+    const c=el('div','card');c.style.marginBottom='10px';
+    const h=el('div');h.style.cssText='display:flex;justify-content:space-between;gap:8px;align-items:center';
+    h.appendChild(el('strong',null,o.public_id+' · KES '+o.amount));h.appendChild(el('span','badge b-'+o.status,pretty(o.status)));c.appendChild(h);
+    c.appendChild(el('div','msg',(o.service_name||'')+' · '+o.phone));
+    c.appendChild(el('div','msg ok','Suggested refund: '+(o.suggested_refund!=null?'KES '+o.suggested_refund:'check the order')));
+    const a=el('div','acts');
+    const cp=el('button','btn ghost sm','Copy phone + amount');cp.onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(o.phone+' '+(o.suggested_refund||o.amount));toast('Copied')};a.appendChild(cp);
+    const w=el('a','btn ghost sm','💬 WhatsApp');w.target='_blank';w.rel='noopener';w.href='https://wa.me/'+o.phone+'?text='+encodeURIComponent('Hi, about your order '+o.public_id+' on {{ site }}: ');a.appendChild(w);
+    const m=el('button','btn sm','Mark refunded');m.onclick=async()=>{const v=prompt('Refund amount in KES (after you have sent it on M-Pesa)',o.suggested_refund||o.amount);if(!v)return;
+      const r=await api('/admin/api/orders/'+o.id+'/action',{action:'refund',value:v});if(!r.ok)return toast(r.d.error||'Failed');toast('Marked refunded');loadRefunds()};a.appendChild(m);
+    const v=el('button','btn ghost sm','Details');v.onclick=()=>detail(o);a.appendChild(v);
+    c.appendChild(a);box.appendChild(c)});
+}
+
+async function loadCoupons(){
+  const {d}=await api('/admin/api/coupons');const tb=$('#cprows');tb.textContent='';
+  (d.coupons||[]).forEach(c=>{
+    const tr=el('tr');tr.appendChild(el('td',null,c.code));
+    tr.appendChild(el('td',null,c.kind==='percent'?c.value+'%':'KES '+c.value));
+    tr.appendChild(el('td',null,c.used_count+(c.max_uses!=null?' / '+c.max_uses:'')));
+    tr.appendChild(el('td',null,c.expires_at?new Date(c.expires_at).toLocaleDateString():'—'));
+    const td=el('td');td.style.whiteSpace='nowrap';
+    const tg=el('button','btn ghost sm',c.active?'Pause':'Resume');tg.onclick=async()=>{await api('/admin/api/coupons',{action:'toggle',code:c.code});loadCoupons()};
+    const dl=el('button','btn ghost sm','Delete');dl.style.marginLeft='6px';dl.onclick=async()=>{if(confirm('Delete '+c.code+'?')){await api('/admin/api/coupons',{action:'delete',code:c.code});loadCoupons()}};
+    td.appendChild(tg);td.appendChild(dl);tr.appendChild(td);tb.appendChild(tr)});
+  if(!(d.coupons||[]).length){const tr=el('tr');const td=el('td','mute','No codes yet');td.colSpan=5;tr.appendChild(td);tb.appendChild(tr)}
+}
+$('#cpAdd').onclick=async()=>{
+  const {ok,d}=await api('/admin/api/coupons',{action:'create',code:$('#cpCode').value,kind:$('#cpKind').value,value:$('#cpVal').value,
+    max_uses:$('#cpMax').value,min_amount:$('#cpMin').value,expires:$('#cpExp').value,one_per_phone:$('#cpOne').checked});
+  $('#cpErr').textContent=ok?'':(d.error||'Failed');if(ok){['cpCode','cpVal','cpMax','cpMin','cpExp'].forEach(i=>$('#'+i).value='');toast('Code created');loadCoupons()}
+};
+
+async function loadBundles(){
+  const {d}=await api('/admin/api/bundles');const box=$('#bdlist');box.textContent='';
+  if(!(d.bundles||[]).length){box.appendChild(el('div','card mute','No bundles yet'));return}
+  d.bundles.forEach(b=>{
+    const c=el('div','card');c.style.marginBottom='10px';
+    const h=el('div');h.style.cssText='display:flex;justify-content:space-between;gap:8px;align-items:center';
+    h.appendChild(el('strong',null,(b.icon||'🎁')+' '+b.name));h.appendChild(el('span','badge',b.active?'Live':'Hidden'));c.appendChild(h);
+    c.appendChild(el('div','msg',b.priced?('Customer pays KES '+b.priced.total+(b.priced.subtotal>b.priced.total?' (was '+b.priced.subtotal+')':'')):('⚠️ '+(b.problem||'Unavailable'))));
+    b.items.forEach(i=>c.appendChild(el('div','msg mute','• service '+i.service+' × '+i.quantity)));
+    const a=el('div','acts');
+    const tg=el('button','btn ghost sm',b.active?'Hide':'Show');tg.onclick=async()=>{await api('/admin/api/bundles',{action:'toggle',id:b.id});loadBundles()};a.appendChild(tg);
+    const dl=el('button','btn ghost sm','Delete');dl.onclick=async()=>{if(confirm('Delete this bundle?')){await api('/admin/api/bundles',{action:'delete',id:b.id});loadBundles()}};a.appendChild(dl);
+    c.appendChild(a);box.appendChild(c)});
+}
+$('#bdAdd').onclick=async()=>{
+  const items=$('#bdItems').value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const p=l.split(/[:,\s]+/);return {service:p[0],quantity:p[1]}});
+  const {ok,d}=await api('/admin/api/bundles',{action:'save',name:$('#bdName').value,icon:$('#bdIcon').value,description:$('#bdDesc').value,
+    link_label:$('#bdLink').value,discount:$('#bdDisc').value||0,items});
+  $('#bdErr').textContent=ok?'':(d.error||'Failed');if(ok){['bdName','bdIcon','bdDesc','bdLink','bdDisc','bdItems'].forEach(i=>$('#'+i).value='');toast('Bundle created');loadBundles()}
 };
 boot();
 </script>
