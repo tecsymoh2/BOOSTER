@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Page not found | {{ site }}{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block body %}
+{% include "_nav.html" %}
+<main class="wrap section center" style="max-width:520px"><div class="big">🧭</div><h2>Page not found</h2>
+<p class="sub">That page doesn't exist, but the store is one tap away.</p><a class="btn" href="/">Go to the store</a></main>
+{% include "_footer.html" %}
+{% endblock %}

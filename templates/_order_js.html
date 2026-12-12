@@ -1,0 +1,97 @@
+<script>
+let MINORD=1,cur=null,timer=null;
+const kes=n=>'KES '+Number(n).toLocaleString('en-KE',{maximumFractionDigits:2});
+const HINT={Instagram:'https://instagram.com/username',TikTok:'https://tiktok.com/@username',WhatsApp:'https://whatsapp.com/channel/…',Facebook:'https://facebook.com/yourpage',YouTube:'https://youtube.com/watch?v=…','X (Twitter)':'https://x.com/username',Telegram:'https://t.me/yourchannel'};
+async function j(u,o){const r=await fetch(u,o);const d=await r.json().catch(()=>({}));return{ok:r.ok,d}}
+function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+
+
+CFGP.then(d=>{MINORD=d.min_order||1});
+let curB=null,applied='',qtimer=null;
+function resetPromo(){applied='';$('#oCode').value='';$('#oCodeMsg').textContent='';$('#promoBox').style.display='none';$('#oDisc').style.display='none'}
+function openOrder(s){
+  cur=s;curB=null;resetPromo();
+  $('#qtyRow').style.display='block';$('#bItems').style.display='none';$('#oLabel').textContent='Link (public profile or post)';
+  $('#oName').textContent=s.title;$('#oInfo').style.whiteSpace='pre-line';
+  $('#oInfo').textContent=(s.tags&&s.tags.length?s.tags.join(' · ')+'\n':'')+(s.note?'⏱ '+s.note+'\n':'')+kes(s.price)+' per 1000 · Min '+s.min.toLocaleString()+' · Max '+s.max.toLocaleString();
+  $('#oLink').placeholder=HINT[s.platform]||'https://…';
+  $('#oQty').min=s.min;$('#oQty').max=s.max;$('#oQty').value=s.min;
+  const qc=$('#qchips');qc.textContent='';
+  [...new Set([s.min,500,1000,2500,5000,10000,s.max].filter(v=>v>=s.min&&v<=s.max))].sort((a,b)=>a-b).slice(0,6).forEach(v=>{
+    const c=el('button','chip',v.toLocaleString());c.type='button';c.onclick=()=>{$('#oQty').value=v;total()};qc.appendChild(c)});
+  $('#oErr').textContent='';$('#oAccept').checked=false;
+  show('v1');total();$('#orderModal').classList.add('open');
+}
+function openBundle(b){
+  cur=null;curB=b;resetPromo();
+  $('#qtyRow').style.display='none';
+  $('#oName').textContent=b.icon+' '+b.name;$('#oInfo').textContent=b.description||'';
+  const bi=$('#bItems');bi.textContent='';b.items.forEach(i=>bi.appendChild(el('div','bi','✓ '+Number(i.quantity).toLocaleString()+' × '+i.name)));bi.style.display='block';
+  $('#oLabel').textContent=b.link_label+' (all items go to this link)';$('#oLink').placeholder='https://…';
+  $('#oErr').textContent='';$('#oAccept').checked=false;
+  show('v1');total();$('#orderModal').classList.add('open');
+}
+function show(v){['v1','v2','v3'].forEach(x=>$('#'+x).style.display=x===v?'block':'none')}
+function baseTotal(){if(curB)return curB.total;const q=Number($('#oQty').value)||0;return cur?Math.max(Math.ceil(cur.price/1000*q),MINORD):0}
+function total(){
+  $('#oTotal').textContent=kes(baseTotal());
+  if(applied){clearTimeout(qtimer);qtimer=setTimeout(()=>requote(false),350)}else $('#oDisc').style.display='none';
+}
+async function requote(fromApply){
+  const body={code:applied,phone:$('#oPhone').value.trim()};
+  if(curB)body.bundle=curB.id;else{body.service=cur.id;body.quantity=Number($('#oQty').value)||0}
+  const {ok,d}=await j('/api/quote',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const m=$('#oCodeMsg');
+  if(!ok){m.className='msg err';m.textContent=d.error||'Could not apply code.';if(fromApply)applied='';$('#oDisc').style.display='none';$('#oTotal').textContent=kes(baseTotal());return}
+  $('#oTotal').textContent=kes(d.total);
+  if(d.discount>0){$('#oDisc').textContent='Promo '+d.coupon+': −'+kes(d.discount);$('#oDisc').style.display='block';m.className='msg ok';m.textContent='Code applied ✓'}
+  else{m.className='msg mute';m.textContent='Code accepted, but gives no discount on this order.'}
+}
+$('#promoToggle').onclick=()=>{const b=$('#promoBox');b.style.display=b.style.display==='none'?'block':'none'};
+$('#oApply').onclick=()=>{const c=$('#oCode').value.trim().toUpperCase();if(!c){$('#oCodeMsg').className='msg err';$('#oCodeMsg').textContent='Enter a code first.';return}applied=c;requote(true)};
+$('#oQty').oninput=total;
+$('#orderModal').addEventListener('click',e=>{if(e.target.id==='orderModal'||e.target.hasAttribute('data-close'))clearTimeout(timer)});
+
+$('#oPay').onclick=async()=>{
+  const q=Number($('#oQty').value),link=$('#oLink').value.trim(),phone=$('#oPhone').value.trim();
+  const e=$('#oErr');e.textContent='';
+  if(!/^https?:\/\/\S{4,}/.test(link))return e.textContent='Enter a valid link starting with https://';
+  if(!curB&&(!q||q<cur.min||q>cur.max))return e.textContent='Quantity must be between '+cur.min+' and '+cur.max+'.';
+  if(!/^(?:\+?254|0)[17]\d{8}$/.test(phone.replace(/[\s-]/g,'')))return e.textContent='Enter a valid M-Pesa number, e.g. 0712345678.';
+  if(!$('#oAccept').checked)return e.textContent='Please accept the Terms and Privacy Policy.';
+  $('#oPay').disabled=true;$('#oPay').textContent='Sending prompt…';
+  const {ok,d}=await j('/api/checkout',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(curB?{bundle:curB.id,link,phone,accepted:true,code:applied}:{service:cur.id,link,quantity:q,phone,accepted:true,code:applied})});
+  $('#oPay').disabled=false;$('#oPay').textContent='Pay with M-Pesa';
+  if(!ok)return e.textContent=d.error||'Something went wrong. Please try again.';
+  saveRecent(d.public_id,curB?curB.name:cur.name);
+  $('#wAmt').textContent=kes(d.amount);$('#wId').textContent=d.public_id;show('v2');poll(d.public_id,0);
+};
+function saveRecent(id,name){try{const a=JSON.parse(localStorage.getItem('recent')||'[]').filter(x=>x.id!==id);a.unshift({id,name,t:Date.now()});localStorage.setItem('recent',JSON.stringify(a.slice(0,10)))}catch(e){}}
+async function poll(id,n){
+  const {ok,d}=await j('/api/order/'+id);const o=d.order;
+  if(ok&&o){
+    if(o.status==='awaiting_payment'){if(n<60){timer=setTimeout(()=>poll(id,n+1),3000);return}return done(id,'wait')}
+    if(o.status==='payment_failed')return done(id,'fail',o.message);
+    return done(id,'ok');
+  }
+  if(n<60)timer=setTimeout(()=>poll(id,n+1),3000);else done(id,'wait');
+}
+function done(id,kind,msg){
+  const v=$('#v3');v.textContent='';show('v3');
+  v.appendChild(el('div','big',{ok:'✅',fail:'❌',wait:'⏳'}[kind]));
+  v.appendChild(el('h3',null,{ok:'Payment received!',fail:'Payment not completed',wait:'Still waiting…'}[kind]));
+  v.appendChild(el('p','mute',{ok:'Your order is being processed.',
+    fail:(msg||'The payment was cancelled or failed.')+' You have not been charged for a completed order.',
+    wait:'We have not received confirmation yet. If you entered your PIN, check Track order in a minute.'}[kind]));
+  if(kind==='ok'){v.appendChild(el('p','msg ok','Taking you to your tracking page…'));setTimeout(()=>{location.href='/track/'+id},2500)}
+  if(kind!=='fail'){
+    const idb=el('div','total');idb.appendChild(el('span',null,'Order ID'));idb.appendChild(el('span',null,id));v.appendChild(idb);
+    const cp=el('button','btn ghost block','Copy Order ID');cp.style.marginBottom='8px';
+    cp.onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(id).then(()=>{cp.textContent='Copied ✓'})};v.appendChild(cp);
+  }
+  const b=el('a','btn block',kind==='fail'?'Try again':'Track order');b.href=kind==='fail'?'#':'/track/'+id;
+  if(kind==='fail')b.onclick=ev=>{ev.preventDefault();show('v1')};
+  v.appendChild(b);
+}
+</script>

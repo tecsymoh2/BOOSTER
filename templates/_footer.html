@@ -1,5 +1,6 @@
 <div class="wrap"><a class="chan" data-channel href="#" target="_blank" rel="noopener" style="display:none">
   <span class="chi">📣</span><span><b>Click to join us for updates</b><small>Follow our WhatsApp channel for offers, news and service updates</small></span><span class="go">Join →</span></a></div>
+{% set pl = nav_platforms() %}{% if pl %}<div class="wrap"><div class="plinks"><strong>Services:</strong>{% for p in pl %}<a href="/{{ p.slug }}">{{ p.icon }} {{ p.name }}</a>{% endfor %}</div></div>{% endif %}
 <footer><div class="wrap">
   <div>© {{ site }}. Payments by M-Pesa.</div>
   <div><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/track">Track order</a><a href="#" data-support>Support</a></div>

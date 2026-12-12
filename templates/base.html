@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{% block title %}{{ site }} — Fast social media boosts, pay with M-Pesa{% endblock %}</title>
-<meta name="description" content="Order social media growth services in seconds. No sign-up, pay securely with M-Pesa STK push.">
+<meta name="description" content="{% block desc %}Order social media growth services in seconds. No sign-up, pay securely with M-Pesa STK push.{% endblock %}">
 <meta name="theme-color" content="#0b3d2e">
 <script>(function(){try{var th=localStorage.getItem("theme");if(th)document.documentElement.dataset.theme=th}catch(e){}})()</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E⚡%3C/text%3E%3C/svg%3E">
 <meta property="og:title" content="{{ site }} — Fast social media boosts">
 <meta property="og:description" content="Order in seconds. No sign-up. Pay with M-Pesa.">
 <style>{% include "_style.html" %}</style>
+{% block head %}{% endblock %}
 </head>
 <body>
 {% block body %}{% endblock %}

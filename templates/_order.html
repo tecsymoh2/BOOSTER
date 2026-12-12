@@ -1,0 +1,34 @@
+<div class="modal" id="orderModal"><div class="sheet">
+  <button class="x" data-close>&times;</button>
+  <div id="v1">
+    <h3 id="oName">Order</h3>
+    <div class="mute" id="oInfo" style="font-size:13px"></div>
+    <div id="bItems" class="bitems" style="display:none"></div>
+    <label for="oLink" id="oLabel">Link (public profile or post)</label>
+    <input id="oLink" type="url" inputmode="url" placeholder="https://…">
+    <div id="qtyRow">
+      <label for="oQty">Quantity</label>
+      <input id="oQty" type="number" inputmode="numeric" min="1">
+      <div class="qchips" id="qchips"></div>
+    </div>
+    <div style="margin-top:12px"><button type="button" class="chip" id="promoToggle">🏷️ Have a promo code?</button></div>
+    <div id="promoBox" style="display:none;margin-top:8px">
+      <div style="display:flex;gap:8px"><input id="oCode" maxlength="20" placeholder="Enter code" style="text-transform:uppercase"><button type="button" class="btn ghost sm" id="oApply">Apply</button></div>
+      <div class="msg" id="oCodeMsg"></div>
+    </div>
+    <div class="msg ok" id="oDisc" style="display:none;text-align:right;margin:10px 0 -8px"></div>
+    <div class="total"><span>Total</span><span id="oTotal">KES 0</span></div>
+    <label for="oPhone" style="margin-top:0">M-Pesa number</label>
+    <input id="oPhone" type="tel" inputmode="tel" placeholder="07XX XXX XXX" autocomplete="tel">
+    <label class="check"><input type="checkbox" id="oAccept"><span>I accept the <a href="/terms" target="_blank">Terms</a> and <a href="/privacy" target="_blank">Privacy Policy</a>, and I agree to pay via M-Pesa.</span></label>
+    <div class="msg err" id="oErr"></div>
+    <button class="btn block" id="oPay">Pay with M-Pesa</button>
+  </div>
+  <div id="v2" style="display:none" class="center">
+    <div class="spin"></div>
+    <h3>Check your phone</h3>
+    <p class="mute">Enter your M-Pesa PIN on the prompt to pay <strong id="wAmt"></strong>.<br>Order ID: <strong id="wId"></strong></p>
+    <p class="mute" style="font-size:13px">Don't see it? Make sure your phone is on and unlocked.</p>
+  </div>
+  <div id="v3" style="display:none" class="center"></div>
+</div></div>
