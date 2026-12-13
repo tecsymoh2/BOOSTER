@@ -194,6 +194,28 @@ def checkout():
         link = "bot:" + app_name
         meta = {"kind": "bot", "app_name": app_name, "days": int(b["pro_days"]), "template_id": tid,
                 "template_name": tname, "session_id": session}
+    elif b.get("pro_plan"):
+        uname = str(b.get("username", "")).strip()
+        if not re.fullmatch(r"[A-Za-z0-9_]{7,30}", uname):
+            return err("Username must be 7 to 30 characters: letters, numbers and underscores.")
+        pw = str(b.get("password", ""))
+        if not 10 <= len(pw) <= 100:
+            return err("Password must be at least 10 characters.")
+        try:
+            plan = next((p for p in c.pro_panels() if p["id"] == str(b["pro_plan"])), None)
+        except RuntimeError:
+            return err("Panel servers are temporarily unavailable.", 503)
+        if not plan:
+            return err("Choose a valid panel plan.")
+        busy = c._run("SELECT count(*) AS n FROM orders WHERE service_id = 'panel' AND status <> 'payment_failed' "
+                      "AND created_at > now() - interval '1 hour'")[0]["n"]
+        if busy >= 3:      # the supplier allows only 3 panel creations per hour for the whole account
+            return err("Panel servers are very busy right now. Please try again in about an hour.", 429)
+        link = "panel:" + uname
+        meta = {"kind": "panel", "plan": plan["id"], "plan_name": plan["name"], "username": uname, "password": pw}
+    elif b.get("pro_boost"):
+        if not re.fullmatch(r"https?://\S{4,500}", link):
+            return err("Enter a valid link starting with https://")
     elif not re.fullmatch(r"https?://\S{4,500}", link):
         return err("Enter a valid link starting with https://")
     ip = client_ip()
@@ -203,6 +225,8 @@ def checkout():
         q = c.build_quote(b, phone)
     except ValueError as e:
         return err(str(e))
+    if q.get("pro") and q["pro"]["kind"] == "boost":
+        meta = {"kind": "boost", "bwm_id": q["pro"]["bwm_id"], "provider": q["pro"]["provider"]}
     amount = q["total"]
     if amount > c.MAX_ORDER_KES:
         return err(f"Maximum order is KES {c.MAX_ORDER_KES:,}. Please reduce the quantity.")
@@ -222,7 +246,7 @@ def checkout():
         try:
             o = c.db("POST", "orders", body={
                 "public_id": c.new_public_id(), "service_id": q["service_id"],
-                "service_name": q["name"] + (" \u00b7 " + meta["app_name"] if meta else ""),
+                "service_name": q["name"] + (" \u00b7 " + (meta.get("app_name") or meta.get("username") or "") if meta and (meta.get("app_name") or meta.get("username")) else ""),
                 "link": link, "quantity": q["quantity"], "amount": amount, "phone": phone, "ip": ip,
                 "coupon": q["coupon"], "discount": q["discount"], "items": q["items"], "meta": meta})[0]
             break
@@ -261,12 +285,15 @@ def bundles():
         return jsonify({"ok": True, "bundles": []})
 
 
-def bot_view(o):
+def pro_view(o):
     m = o.get("meta") or {}
-    if m.get("kind") != "bot":
-        return None
-    return {"app_name": m.get("app_name"), "days": m.get("days"), "template": m.get("template_name"),
-            "status": m.get("bot_status"), "expires_at": m.get("expires_at")}
+    if m.get("kind") == "bot":
+        return {"kind": "bot", "app_name": m.get("app_name"), "days": m.get("days"), "template": m.get("template_name"),
+                "status": m.get("bot_status"), "expires_at": m.get("expires_at")}
+    if m.get("kind") == "panel":
+        return {"kind": "panel", "username": m.get("username"), "plan": m.get("plan_name"), "panel_url": m.get("panel_url"),
+                "address": m.get("address")}
+    return None
 
 
 def public_view(o):
@@ -276,7 +303,7 @@ def public_view(o):
             "message": o.get("pay_message") if o["status"] == "payment_failed" else None,
             "remains": o.get("remains"), "phone": c.mask_phone(o["phone"]), "created_at": o["created_at"],
             "items": items, "discount": o.get("discount") or 0, "coupon": o.get("coupon"),
-            "refund_amount": o.get("refund_amount"), "bot": bot_view(o)}
+            "refund_amount": o.get("refund_amount"), "pro": pro_view(o)}
 
 
 @app.get("/api/order/<pid>")
@@ -433,8 +460,8 @@ def admin_orders():
 
 def adm(o):
     m = o.get("meta")
-    if isinstance(m, dict) and "session_id" in m:     # never send the customer's session ID to the browser
-        o["meta"] = {k: v for k, v in m.items() if k != "session_id"}
+    if isinstance(m, dict) and ("session_id" in m or "password" in m):     # never send customer secrets to the browser
+        o["meta"] = {k: v for k, v in m.items() if k not in ("session_id", "password")}
         o["meta"]["has_session"] = True
     o["suggested_refund"] = c.suggest_refund(o) if o["status"] in ("partial", "canceled", "paid_unfulfilled") and not o.get("refunded_at") else None
     return o
@@ -462,6 +489,9 @@ def admin_action(oid):
                 o["status"] = "awaiting_payment"
             o = c.reconcile(o)
     elif a == "retry":
+        if (o.get("meta") or {}).get("uncertain") and not b.get("force"):
+            return err("The supplier did not answer clearly, so this may already have been created there. "
+                       "Check the BWM dashboard first, then retry with confirmation.", 409)
         if o["status"] in ("paid", "paid_unfulfilled") and (o.get("items") or not o.get("orbit_order")):
             o = c.fulfill(o)
         else:
@@ -469,6 +499,8 @@ def admin_action(oid):
     elif a == "refresh":
         o = c.refresh_orbit(o)
     elif a == "cancel":
+        if (o.get("meta") or {}).get("kind") in ("bot", "panel", "boost"):
+            return err("The BWM API has no cancel option. Cancel it from the BWM dashboard instead.")
         if not o.get("orbit_order"):
             return err("This order has no supplier order to cancel.")
         res = []
@@ -477,6 +509,16 @@ def admin_action(oid):
             res.append(f"{oid_.strip()}: {str(d)[:80]}")
         c.patch(o["id"], {"notes": ((o.get("notes") or "") + "\nCancel requested: " + "; ".join(res)).strip()})
         o = c.get_order(o["public_id"])
+    elif a == "set_meta":
+        m = dict(o.get("meta") or {})
+        val = str(b.get("value", "")).strip()
+        if m.get("kind") == "bot" and not m.get("bot_id") and re.fullmatch(r"[a-z0-9][a-z0-9-]{1,38}[a-z0-9]", val.lower()):
+            m["app_name"], link = val.lower(), "bot:" + val.lower()
+        elif m.get("kind") == "panel" and not m.get("panel_url") and re.fullmatch(r"[A-Za-z0-9_]{7,30}", val):
+            m["username"], link = val, "panel:" + val
+        else:
+            return err("Only an undelivered bot (app name) or panel (username) can be changed, with a valid value.")
+        o = c.patch(o["id"], {"meta": m, "link": link})[0]
     elif a == "refund":
         try:
             amt = int(b.get("value"))
@@ -670,6 +712,11 @@ def cron_daily():
     if not secret or not hmac.compare_digest(request.headers.get("Authorization", ""), f"Bearer {secret}"):
         return err("Unauthorized", 401)
     synced = c.sync_processing()
+    try:
+        if c.pro_cfg()["key"] and c.pro_cfg()["boosts_on"]:
+            c.bwm_sync_services()
+    except Exception:  # noqa: BLE001
+        pass
     return jsonify({"ok": True, "synced": synced, "sent": c.send_summary(c.summary_text())})
 
 
@@ -820,12 +867,62 @@ def pro_catalog_api():
     cfg = c.pro_cfg()
     if not cfg["key"] or not cfg["enabled"]:
         return jsonify({"ok": True, "enabled": False})
+    out = {"ok": True, "enabled": False, "products": {"bots": False, "panels": False, "boosts": False}}
+    if cfg["bots_on"]:
+        try:
+            cat = c.pro_catalog()
+            out.update(templates=cat["templates"], tiers=[{"days": t["days"], "label": t["label"], "price": c.pro_tier_price(t)} for t in cat["tiers"]])
+            out["products"]["bots"] = True
+        except Exception:  # noqa: BLE001
+            pass
+    if cfg["panels_on"]:
+        try:
+            out["plans"] = [{"id": p["id"], "name": p["name"], "ram": p["ram"], "price": c.pro_plan_price(p)} for p in c.pro_panels()]
+            out["products"]["panels"] = True
+        except Exception:  # noqa: BLE001
+            pass
+    if cfg["boosts_on"]:
+        try:
+            out["products"]["boosts"] = bool(c.boost_platforms())
+        except Exception:  # noqa: BLE001
+            pass
+    out["enabled"] = any(out["products"].values())
+    return jsonify(out)
+
+
+def _boost_on():
+    cfg = c.pro_cfg()
+    return bool(cfg["key"] and cfg["enabled"] and cfg["boosts_on"])
+
+
+@app.get("/api/pro/boost/platforms")
+def boost_platforms_api():
+    if not _boost_on():
+        return jsonify({"ok": True, "platforms": []})
     try:
-        cat = c.pro_catalog()
-        tiers = [{"days": t["days"], "label": t["label"], "price": c.pro_tier_price(t)} for t in cat["tiers"]]
+        return jsonify({"ok": True, "platforms": c.boost_platforms()})
     except Exception:  # noqa: BLE001
-        return jsonify({"ok": True, "enabled": False})
-    return jsonify({"ok": True, "enabled": True, "templates": cat["templates"], "tiers": tiers})
+        return jsonify({"ok": True, "platforms": []})
+
+
+@app.get("/api/pro/boost/types")
+def boost_types_api():
+    if not _boost_on():
+        return jsonify({"ok": True, "types": []})
+    return jsonify({"ok": True, "types": c.boost_types(request.args.get("platform", "")[:40])})
+
+
+@app.get("/api/pro/boost/services")
+def boost_services_api():
+    if not _boost_on():
+        return jsonify({"ok": True, "total": 0, "services": []})
+    q = re.sub(r"[^\w .+-]", "", request.args.get("q", ""))[:40]
+    try:
+        off = max(int(request.args.get("offset", 0)), 0)
+    except ValueError:
+        off = 0
+    total, items = c.boost_services(request.args.get("platform", "")[:40], request.args.get("type", "")[:40], q, 40, off)
+    return jsonify({"ok": True, "total": total, "services": items})
 
 
 @app.get("/api/pro/check")
@@ -848,7 +945,10 @@ def admin_pro_get():
     k = cfg["key"]
     return jsonify({"ok": True, "base": c.get_settings().get("pro_base", ""), "default_base": "https://pro.bwmxmd.co.ke/api/v1",
                     "key_set": bool(k), "key_hint": ("\u2022\u2022\u2022\u2022" + k[-4:]) if len(k) > 8 else ("set" if k else ""),
-                    "enabled": cfg["enabled"], "markup": cfg["markup"], "xd_rate": cfg["xd_rate"]})
+                    "enabled": cfg["enabled"], "markup": cfg["markup"], "xd_rate": cfg["xd_rate"],
+                    "panel_markup": cfg["panel_markup"], "boost_markup": cfg["boost_markup"], "bots_on": cfg["bots_on"],
+                    "panels_on": cfg["panels_on"], "boosts_on": cfg["boosts_on"],
+                    "sync_at": c.get_settings().get("pro_sync_at", ""), "sync_count": c.get_settings().get("pro_sync_count", "0")})
 
 
 @app.post("/admin/api/pro")
@@ -862,11 +962,14 @@ def admin_pro_post():
         return err("API address must start with https://")
     try:
         markup, rate = float(b.get("markup", 30)), float(b.get("xd_rate", 1.39))
+        pmk, bmk = float(b.get("panel_markup", 30)), float(b.get("boost_markup", 30))
     except (TypeError, ValueError):
-        return err("Markup and XD rate must be numbers.")
-    if not 0 <= markup <= 1000 or not 0 < rate <= 10000:
-        return err("Markup must be 0 to 1000 and the XD rate above 0.")
-    rows = {"pro_base": base, "pro_enabled": "1" if b.get("enabled") else "0", "pro_markup": markup, "pro_xd_rate": rate}
+        return err("Markups and the XD rate must be numbers.")
+    if not all(0 <= x <= 1000 for x in (markup, pmk, bmk)) or not 0 < rate <= 10000:
+        return err("Markups must be 0 to 1000 and the XD rate above 0.")
+    rows = {"pro_base": base, "pro_enabled": "1" if b.get("enabled") else "0", "pro_markup": markup, "pro_xd_rate": rate,
+            "pro_panel_markup": pmk, "pro_boost_markup": bmk, "pro_bots_on": "1" if b.get("bots_on", True) else "0",
+            "pro_panels_on": "1" if b.get("panels_on", True) else "0", "pro_boosts_on": "1" if b.get("boosts_on", True) else "0"}
     key = str(b.get("key", "")).strip()
     if b.get("clear_key"):
         rows["pro_key"] = ""
@@ -876,6 +979,7 @@ def admin_pro_post():
         rows["pro_key"] = key
     c.save_settings(rows)
     c._cache.pop("pro_catalog", None)
+    c._cache.pop("pro_panels", None)
     return jsonify({"ok": True})
 
 
@@ -885,6 +989,7 @@ def admin_pro_test():
     if g:
         return g
     c._cache.pop("pro_catalog", None)
+    c._cache.pop("pro_panels", None)
     bal, code = c.bwm("GET", "/account/balance")
     if not bal.get("success"):
         return jsonify({"ok": False, "error": f"Connection failed ({code}): {str(bal.get('error') or bal)[:160]}"})
@@ -892,9 +997,33 @@ def admin_pro_test():
         cat = c.pro_catalog()
     except Exception as e:  # noqa: BLE001
         return jsonify({"ok": False, "error": f"Connected, but could not load bot plans: {e}"})
-    return jsonify({"ok": True, "balance": bal.get("data"), "templates": len(cat["templates"]),
+    try:
+        plans = [{"name": p["name"], "xd": p["xd"], "ksh": p["ksh"], "price": c.pro_plan_price(p)} for p in c.pro_panels()]
+    except Exception:  # noqa: BLE001
+        plans = []
+    return jsonify({"ok": True, "balance": bal.get("data"), "templates": len(cat["templates"]), "plans": plans,
                     "tiers": [{"days": t["days"], "label": t["label"], "xd": t["xd"], "ksh": t["ksh"],
                                "price": c.pro_tier_price(t)} for t in cat["tiers"]]})
+
+
+@app.post("/admin/api/pro/sync")
+def admin_pro_sync():
+    g = admin_guard()
+    if g:
+        return g
+    try:
+        n = c.bwm_sync_services()
+    except Exception as e:  # noqa: BLE001
+        return err(str(e)[:200], 502)
+    return jsonify({"ok": True, "count": n})
+
+
+@app.post("/admin/api/pro/retry-all")
+def admin_pro_retry():
+    g = admin_guard()
+    if g:
+        return g
+    return jsonify({"ok": True, **c.retry_unfulfilled()})
 
 
 @app.get("/admin/api/pro/bots")

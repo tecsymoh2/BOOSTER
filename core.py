@@ -149,6 +149,22 @@ create table if not exists service_overrides (
   pinned boolean not null default false,
   markup int
 );
+create table if not exists pro_services (
+  uid text primary key,
+  id int not null,
+  provider text not null,
+  name text not null,
+  category text,
+  platform text,
+  type text,
+  price_xd double precision,
+  price_ksh double precision,
+  min int,
+  max int,
+  synced_at timestamptz not null default now()
+);
+create index if not exists pro_services_pt_idx on pro_services(platform, type);
+alter table pro_services enable row level security;
 alter table service_overrides enable row level security;
 alter table orders enable row level security;
 alter table settings enable row level security;
@@ -254,7 +270,7 @@ def db(method, table, params=None, body=None, prefer=None):
     """Small query helper: GET = select, POST = insert/upsert, PATCH = update. Always returns rows (list of dicts)."""
     params = params or {}
     t = _ident(table)
-    if t not in ("orders", "settings", "coupons", "bundles", "service_overrides"):
+    if t not in ("orders", "settings", "coupons", "bundles", "service_overrides", "pro_services"):
         raise RuntimeError("DB unknown table")
     if method == "GET":
         sel = params.get("select", "*")
@@ -294,7 +310,9 @@ def db(method, table, params=None, body=None, prefer=None):
 
 
 DEFAULTS = {"markup": "30", "announcement": "", "maintenance": "0", "hidden": "", "channel": "", "platform_markup": "{}",
-            "pro_enabled": "1", "pro_base": "", "pro_key": "", "pro_markup": "30", "pro_xd_rate": "1.39"}
+            "pro_enabled": "1", "pro_base": "", "pro_key": "", "pro_markup": "30", "pro_xd_rate": "1.39",
+            "pro_panel_markup": "30", "pro_boost_markup": "30", "pro_bots_on": "1", "pro_panels_on": "1", "pro_boosts_on": "1",
+            "pro_sync_at": "", "pro_sync_count": "0"}
 
 
 def get_settings():
@@ -530,8 +548,9 @@ def get_order(pid):
 
 def fulfill(o):
     """Place the order (or each bundle item) with Orbit after payment is confirmed. Idempotent per order/item."""
-    if (o.get("meta") or {}).get("kind") == "bot":
-        return fulfill_bot(o)
+    kind = (o.get("meta") or {}).get("kind")
+    if kind in ("bot", "panel", "boost"):
+        return {"bot": fulfill_bot, "panel": fulfill_panel, "boost": fulfill_boost}[kind](o)
     if o.get("items"):
         items, errs = o["items"], []
         for i, it in enumerate(items):
@@ -613,8 +632,13 @@ def _int(x):
 
 
 def refresh_orbit(o):
-    if (o.get("meta") or {}).get("kind") == "bot":
+    kind = (o.get("meta") or {}).get("kind")
+    if kind == "bot":
         return refresh_bot(o)
+    if kind == "boost":
+        return refresh_boost(o)
+    if kind == "panel":
+        return o
     if not o.get("orbit_order") or o["status"] not in ("processing", "paid", "partial"):
         return o
     if o.get("items"):
@@ -724,19 +748,47 @@ def price_bundle(bd):
 
 def build_quote(b, phone=None):
     """Single source of truth for what a customer pays. Raises ValueError with a friendly message."""
-    items = None
+    items, pro = None, None
     if b.get("pro_days"):
         try:
             days = int(b["pro_days"])
             cat = pro_catalog()
         except (TypeError, ValueError, RuntimeError):
             raise ValueError("Bot hosting is temporarily unavailable.")
-        if not pro_cfg()["enabled"]:
+        if not (pro_cfg()["enabled"] and pro_cfg()["bots_on"]):
             raise ValueError("Bot hosting is temporarily unavailable.")
         tier = next((t for t in cat["tiers"] if t["days"] == days), None)
         if not tier:
             raise ValueError("Choose a valid plan.")
         name, qty, sid, base = f"Bot hosting \u00b7 {tier['label']}", days, "bot", pro_tier_price(tier)
+    elif b.get("pro_plan"):
+        cfg = pro_cfg()
+        if not (cfg["enabled"] and cfg["panels_on"]):
+            raise ValueError("Panel servers are temporarily unavailable.")
+        try:
+            plan = next((p for p in pro_panels() if p["id"] == str(b["pro_plan"])), None)
+        except RuntimeError:
+            raise ValueError("Panel servers are temporarily unavailable.")
+        if not plan:
+            raise ValueError("Choose a valid panel plan.")
+        name, qty, sid, base = f"Panel server \u00b7 {plan['name']}", 1, "panel", pro_plan_price(plan)
+        pro = {"kind": "panel", "plan": plan["id"], "plan_name": plan["name"]}
+    elif b.get("pro_boost"):
+        cfg = pro_cfg()
+        if not (cfg["enabled"] and cfg["boosts_on"]):
+            raise ValueError("Boosts are temporarily unavailable.")
+        row = get_boost(str(b["pro_boost"]))
+        if not row:
+            raise ValueError("That service is not available.")
+        try:
+            qty = int(b.get("quantity"))
+        except (TypeError, ValueError):
+            raise ValueError("Enter a valid quantity.")
+        if qty < row["min"] or qty > row["max"]:
+            raise ValueError(f"Quantity must be between {row['min']:,} and {row['max']:,}.")
+        name = tidy_name(row["name"]).replace(" | ", " \u00b7 ")[:200]
+        sid, base = "bwm-" + row["uid"], boost_price(row, qty)
+        pro = {"kind": "boost", "bwm_id": row["id"], "provider": row["provider"]}
     elif b.get("bundle"):
         bd = get_bundle(str(b["bundle"]))
         if not bd or not bd.get("active"):
@@ -760,7 +812,7 @@ def build_quote(b, phone=None):
         cp = check_coupon(b["code"], base, phone)
         code, total = cp["code"], max(base - cp["discount"], MIN_ORDER_KES)
     return {"service_id": sid, "name": name, "quantity": qty, "base": base, "discount": max(base - total, 0),
-            "total": total, "coupon": code, "items": items}
+            "total": total, "coupon": code, "items": items, "pro": pro}
 
 
 def public_bundles():
@@ -900,7 +952,15 @@ def pro_cfg():
         rate = float(s.get("pro_xd_rate") or 1.39)
     except ValueError:
         rate = 1.39
-    return {"base": (s.get("pro_base") or env("BWM_API_URL", "https://pro.bwmxmd.co.ke/api/v1")).rstrip("/"),
+    def f(k, d):
+        try:
+            return max(float(s.get(k) or d), 0.0)
+        except ValueError:
+            return float(d)
+    return {"panel_markup": f("pro_panel_markup", 30), "boost_markup": f("pro_boost_markup", 30),
+            "bots_on": s.get("pro_bots_on", "1") != "0", "panels_on": s.get("pro_panels_on", "1") != "0",
+            "boosts_on": s.get("pro_boosts_on", "1") != "0",
+            "base": (s.get("pro_base") or env("BWM_API_URL", "https://pro.bwmxmd.co.ke/api/v1")).rstrip("/"),
             "key": (s.get("pro_key") or env("BWM_API_KEY")).strip(), "enabled": s.get("pro_enabled", "1") != "0",
             "markup": max(markup, 0.0), "xd_rate": rate}
 
@@ -915,7 +975,7 @@ def bwm(method, path, body=None, params=None, timeout=25):
         d = _json(r)
         return (d if isinstance(d, dict) else {"success": False, "error": "Bad response"}), r.status_code
     except requests.RequestException as e:
-        return {"success": False, "error": f"Provider unreachable: {str(e)[:80]}"}, 502
+        return {"success": False, "error": f"Provider unreachable: {str(e)[:80]}", "uncertain": True}, 0
 
 
 def pro_catalog():
@@ -970,14 +1030,15 @@ def pro_name_taken(name):
 
 def strip_session(o):
     m = dict(o.get("meta") or {})
-    if "session_id" in m:
-        m.pop("session_id")
+    if "session_id" in m or "password" in m:
+        m.pop("session_id", None)
+        m.pop("password", None)
         patch(o["id"], {"meta": m})
 
 
 def purge_old_sessions():
     try:
-        _run("UPDATE orders SET meta = meta - 'session_id' WHERE meta->>'session_id' IS NOT NULL "
+        _run("UPDATE orders SET meta = meta - 'session_id' - 'password' WHERE (meta->>'session_id' IS NOT NULL OR meta->>'password' IS NOT NULL) "
              "AND status IN ('payment_failed','awaiting_payment') AND created_at < now() - interval '1 day'")
     except Exception:  # noqa: BLE001
         pass
@@ -1020,3 +1081,269 @@ def refresh_bot(o):
         fields["status"] = "completed"
     rows = patch(o["id"], fields)
     return rows[0] if rows else o
+
+
+# ---------------------------------------------------------------- PRO: panel servers
+def pro_panels():
+    def load():
+        d, _ = bwm("GET", "/panel/plans")
+        plans = d["data"].get("plans") if d.get("success") and isinstance(d.get("data"), dict) else None
+        out = []
+        for x in plans or []:
+            try:
+                out.append({"id": str(x["id"]), "name": str(x.get("name") or x["id"])[:60], "ram": str(x.get("ram") or ""),
+                            "xd": float(x["price_xd"]) if x.get("price_xd") is not None else None,
+                            "ksh": float(x["price_ksh"]) if x.get("price_ksh") is not None else None})
+            except (KeyError, TypeError, ValueError):
+                continue
+        if not out:
+            raise RuntimeError("Panel plans unavailable")
+        return out
+    return cached("pro_panels", 120, load)
+
+
+def _pro_price(ksh, xd, markup_key):
+    cfg = pro_cfg()
+    base = ksh if ksh is not None else (xd * cfg["xd_rate"] if xd is not None else None)
+    if base is None:
+        raise ValueError("This item is temporarily unavailable.")
+    return max(math.ceil(base * (1 + cfg[markup_key] / 100.0)), MIN_ORDER_KES)
+
+
+def pro_plan_price(p):
+    return _pro_price(p["ksh"], p["xd"], "panel_markup")
+
+
+def fulfill_panel(o):
+    m = dict(o.get("meta") or {})
+    if not m.get("panel_url"):
+        body = {"username": m.get("username"), "password": m.get("password", ""), "plan": m.get("plan"), "currency": "KES"}
+        d, code = bwm("POST", "/panel/provision", body, timeout=28)
+        data = d.get("data") if isinstance(d.get("data"), dict) else None
+        srv = data.get("server") if data and isinstance(data.get("server"), dict) else None
+        if not (d.get("success") and data and data.get("success") and srv):
+            m["uncertain"] = bool(d.get("uncertain")) or code >= 500 and code != 502
+            rows = patch(o["id"], {"status": "paid_unfulfilled", "meta": m, "orbit_error": str(d.get("error") or d)[:300]})
+            return rows[0] if rows else o
+        m.update(panel_url=srv.get("panel_url"), address=srv.get("address"), server_name=srv.get("name"),
+                 plan_desc=str(srv.get("plan") or "")[:200])
+    m.pop("password", None)
+    m.pop("uncertain", None)
+    rows = patch(o["id"], {"status": "completed", "meta": m, "orbit_error": None})
+    return rows[0] if rows else o
+
+
+# ---------------------------------------------------------------- PRO: social media boosts (BWM catalogue)
+BWM_PLATFORMS = ["instagram", "tiktok", "youtube", "facebook", "whatsapp", "telegram", "spotify", "soundcloud",
+                 "threads", "linkedin", "snapchat", "discord", "twitch", "kick"]
+BWM_NAMES = {"instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube", "facebook": "Facebook", "whatsapp": "WhatsApp",
+             "telegram": "Telegram", "spotify": "Spotify", "soundcloud": "SoundCloud", "threads": "Threads",
+             "linkedin": "LinkedIn", "snapchat": "Snapchat", "discord": "Discord", "twitch": "Twitch", "kick": "Kick"}
+BWM_TYPES = [(r"\bwatch\s*(time|hours?)\b", "Watch Hours"), (r"\b(followers?|members?)\b", "Followers/Members"),
+             (r"\b(reactions?|emojis?)\b", "Reactions"), (r"\bsubscribers?\b", "Subscribers"), (r"\blive\s+likes?\b", "Live Likes"),
+             (r"\blikes?\b", "Likes"), (r"\b(views?|plays?)\b", "Views"), (r"\bcomments?\b", "Comments"), (r"\bshares?\b", "Shares"),
+             (r"\bsaves?\b", "Saves"), (r"\blisteners?\b", "Listeners"), (r"\breposts?\b", "Reposts"), (r"\bstreams?\b", "Streams"),
+             (r"\bposts?\b", "__POST__"), (r"\bmonetization\b", "Monetization"), (r"\blive\b", "Live")]
+BWM_POST = {"Instagram": "Likes", "Facebook": "Likes", "TikTok": "Likes", "Twitter / X": "Likes", "Telegram": "Views",
+            "YouTube": "Views", "WhatsApp": "Reactions"}
+BWM_TYPE_ORDER = ["Followers/Members", "Subscribers", "Likes", "Reactions", "Views", "Live Likes", "Watch Hours", "Comments",
+                  "Shares", "Saves", "Listeners", "Streams", "Reposts", "Posts", "Live", "Monetization", "USA Services", "Other"]
+BWM_ICONS = {"Instagram": "📸", "TikTok": "🎵", "YouTube": "▶️", "Facebook": "👍", "WhatsApp": "💬", "Telegram": "✈️",
+             "Twitter / X": "✖️", "Spotify": "🎧", "SoundCloud": "☁️", "Threads": "🧵", "LinkedIn": "💼", "Snapchat": "👻",
+             "Discord": "👾", "Twitch": "🎮", "Kick": "🟢", "Website SEO": "🔎", "Website Traffic": "🌐", "Binance": "🪙",
+             "Boomplay": "🎶", "Apple Music": "🍎", "African Services": "🌍", "Other": "✨"}
+
+
+def bwm_platform(category, name=""):
+    import unicodedata
+    c = (category or "").lower()
+    if re.search(r"backlink|seo|search engine", c):
+        return "Website SEO"
+    if re.search(r"traffic|website visit|web visitor", c):
+        return "Website Traffic"
+    if "twitter" in c or re.search(r"\bx\b", c):
+        return "Twitter / X"
+    for kw, label in (("binance", "Binance"), ("boomplay", "Boomplay")):
+        if kw in c:
+            return label
+    if re.search(r"apple music|itunes", c):
+        return "Apple Music"
+    if "africa" in c:
+        return "African Services"
+    for p in BWM_PLATFORMS:
+        if p in c:
+            return BWM_NAMES[p]
+    nm = "".join(ch for ch in unicodedata.normalize("NFD", (name or "").lower()) if unicodedata.category(ch) != "Mn")
+    pairs = [("seo", "Website SEO"), ("traffic", "Website Traffic"), ("twitter", "Twitter / X"), ("x", "Twitter / X"),
+             ("binance", "Binance"), ("boomplay", "Boomplay"), ("apple music", "Apple Music"), ("itunes", "Apple Music"),
+             ("africa", "African Services")] + [(p, BWM_NAMES[p]) for p in BWM_PLATFORMS]
+    for kw, label in pairs:
+        if re.search(r"\b" + re.escape(kw) + r"\b", nm):
+            return label
+    return "Other"
+
+
+def bwm_type(category, name, platform):
+    if platform == "Website Traffic":
+        t = re.sub(r"website\s*traffic|web\s*visitors?|traffic", "", category or "", flags=re.I)
+        return re.sub(r"[\[\]()\-:|]", " ", t).strip() or "General"
+
+    def scan(t):
+        for rx, label in BWM_TYPES:
+            if re.search(rx, t.lower()):
+                return label
+        return None
+    hit = scan(name or "") or scan(f"{category} {name}")
+    if hit == "__POST__":
+        return BWM_POST.get(platform, "Posts")
+    return hit or "Other"
+
+
+def _boost_row(x):
+    cat, name = str(x.get("category") or ""), str(x.get("name") or "")
+    plat = bwm_platform(cat, name)
+
+    def num(k):
+        return float(x[k]) if x.get(k) is not None else None
+    return {"uid": f"{x['provider']}-{x['id']}", "id": int(x["id"]), "provider": str(x["provider"]), "name": name[:300],
+            "category": cat[:200], "platform": plat, "type": bwm_type(cat, name, plat), "price_xd": num("price_per_1000_xd"),
+            "price_ksh": num("price_per_1000_ksh"), "min": int(float(x["min"])), "max": int(float(x["max"]))}
+
+
+def bwm_sync_services():
+    """Copy the supplier's catalogue into our database (fast to browse, and one place to price it)."""
+    from concurrent.futures import ThreadPoolExecutor
+    started = now()
+    first, _ = bwm("GET", "/services", params={"limit": 500, "offset": 0})
+    if not (first.get("success") and isinstance(first.get("data"), list)):
+        raise RuntimeError("Could not load services: " + str(first.get("error") or first)[:120])
+    total = int(first.get("total") or len(first["data"]))
+    pages = [first["data"]]
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        for d, _ in ex.map(lambda off: bwm("GET", "/services", params={"limit": 500, "offset": off}), range(500, total, 500)):
+            if not (d.get("success") and isinstance(d.get("data"), list)):
+                raise RuntimeError("A page failed to load. Please try again.")
+            pages.append(d["data"])
+    rows = {}
+    for page in pages:
+        for x in page:
+            try:
+                r = _boost_row(x)
+                r["synced_at"] = started
+                rows[r["uid"]] = r
+            except (KeyError, TypeError, ValueError):
+                continue
+    rows = list(rows.values())
+    if not rows:
+        raise RuntimeError("The supplier returned no services.")
+    for i in range(0, len(rows), 400):
+        db("POST", "pro_services", {"on_conflict": "uid"}, rows[i:i + 400])
+    _run("DELETE FROM pro_services WHERE synced_at < %s", [started])
+    save_settings({"pro_sync_at": now(), "pro_sync_count": len(rows)})
+    _cache.pop("boost_platforms", None)
+    return len(rows)
+
+
+def _boost_per1000(row, with_markup=True):
+    cfg = pro_cfg()
+    per = row.get("price_ksh") if row.get("price_ksh") is not None else (row["price_xd"] * cfg["xd_rate"] if row.get("price_xd") is not None else None)
+    if per is None:
+        raise ValueError("This service is temporarily unavailable.")
+    return per * (1 + cfg["boost_markup"] / 100.0) if with_markup else per
+
+
+def boost_price(row, qty):
+    return max(math.ceil(_boost_per1000(row) / 1000.0 * qty), MIN_ORDER_KES)
+
+
+def get_boost(uid):
+    if not re.fullmatch(r"[\w-]{3,40}", str(uid)):
+        return None
+    rows = _run("SELECT * FROM pro_services WHERE uid = %s", [uid])
+    return rows[0] if rows else None
+
+
+def boost_platforms():
+    def load():
+        rows = _run("SELECT platform, count(*) AS n FROM pro_services GROUP BY platform")
+        return sorted(({"name": r["platform"], "count": r["n"], "icon": BWM_ICONS.get(r["platform"], "✨")} for r in rows),
+                      key=lambda r: (r["name"] == "Other", -r["count"]))
+    return cached("boost_platforms", 300, load)
+
+
+def boost_types(platform):
+    rows = _run("SELECT type, count(*) AS n FROM pro_services WHERE platform = %s GROUP BY type", [platform])
+    key = (lambda r: r["type"].lower()) if platform == "Website Traffic" else \
+          (lambda r: BWM_TYPE_ORDER.index(r["type"]) if r["type"] in BWM_TYPE_ORDER else 99)
+    return [{"name": r["type"], "count": r["n"]} for r in sorted(rows, key=key)]
+
+
+def boost_services(platform, typ="", q="", limit=40, offset=0):
+    where, vals = ["platform = %s"], [platform]
+    if typ:
+        where.append("type = %s")
+        vals.append(typ)
+    if q:
+        where.append("name ILIKE %s")
+        vals.append(f"%{q}%")
+    w = " AND ".join(where)
+    total = _run(f"SELECT count(*) AS n FROM pro_services WHERE {w}", vals)[0]["n"]
+    rows = _run(f"SELECT * FROM pro_services WHERE {w} ORDER BY COALESCE(price_ksh, price_xd * %s) ASC, id LIMIT %s OFFSET %s",
+                vals + [pro_cfg()["xd_rate"], int(limit), int(offset)])
+    out = []
+    for r in rows:
+        try:
+            parts = [p.strip() for p in tidy_name(r["name"]).split("|") if p.strip()] or [r["name"]]
+            out.append({"uid": r["uid"], "title": parts[0], "tags": parts[1:], "type": r["type"],
+                        "price": _boost_per1000(r), "min": r["min"], "max": r["max"]})
+        except ValueError:
+            continue
+    return total, out
+
+
+def fulfill_boost(o):
+    m = dict(o.get("meta") or {})
+    if not o.get("orbit_order"):
+        body = {"service_id": int(m["bwm_id"]), "provider": m["provider"], "link": o["link"], "quantity": o["quantity"]}
+        d, code = bwm("POST", "/services/order", body, timeout=28)
+        data = d.get("data") if isinstance(d.get("data"), dict) else None
+        if not (d.get("success") and data and data.get("order_id") is not None):
+            m["uncertain"] = bool(d.get("uncertain")) or code >= 500 and code != 502
+            rows = patch(o["id"], {"status": "paid_unfulfilled", "meta": m, "orbit_error": str(d.get("error") or d)[:300]})
+            return rows[0] if rows else o
+        m.pop("uncertain", None)
+        rows = patch(o["id"], {"status": "processing", "meta": m, "orbit_order": str(data["order_id"]), "orbit_error": None})
+        return rows[0] if rows else o
+    rows = patch(o["id"], {"status": "processing", "orbit_error": None})
+    return rows[0] if rows else o
+
+
+def refresh_boost(o):
+    if not o.get("orbit_order") or o["status"] not in ("processing", "paid", "partial"):
+        return o
+    d, _ = bwm("GET", f"/services/order/{o['orbit_order']}")
+    data = d.get("data") if isinstance(d.get("data"), dict) else None
+    if not (d.get("success") and data):
+        return o
+    raw = str(data.get("status") or "").strip()
+    new = {"completed": "completed", "partial": "partial", "failed": "canceled", "refunded": "canceled",
+           "canceled": "canceled", "cancelled": "canceled"}.get(raw.lower(), "processing")
+    rows = patch(o["id"], {"status": new, "orbit_status": raw, "remains": _int(data.get("remains"))})
+    return rows[0] if rows else o
+
+
+def retry_unfulfilled(limit=20):
+    """Retry paid orders that were rejected (not the ones where the outcome is uncertain). Panel attempts are capped."""
+    done = skipped = panels = 0
+    for o in db("GET", "orders", {"status": "eq.paid_unfulfilled", "select": "*", "order": "created_at.asc", "limit": str(limit)}):
+        m = o.get("meta") or {}
+        if m.get("uncertain") or (m.get("kind") == "panel" and panels >= 3):
+            skipped += 1
+            continue
+        panels += m.get("kind") == "panel"
+        try:
+            r = fulfill(o)
+            done += r["status"] != "paid_unfulfilled"
+        except Exception:  # noqa: BLE001
+            skipped += 1
+    return {"fixed": done, "skipped": skipped}
