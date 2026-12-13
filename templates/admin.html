@@ -96,12 +96,22 @@ tr.click{cursor:pointer}tr.click:hover{background:var(--bg)}.scroll{overflow-x:a
       <p class="mute" style="font-size:13px;margin:4px 0 0">Connect your BWM XMD reseller account. Customers pay by M-Pesa and the bot is deployed through this API.</p>
       <label for="prBase">API address (leave blank for the default)</label><input id="prBase" type="url" placeholder="https://pro.bwmxmd.co.ke/api/v1">
       <label for="prKey">API key <span id="prKeyHint" class="mute"></span></label><input id="prKey" type="password" autocomplete="off" placeholder="Paste a new key to set or change it">
-      <div class="row" style="margin-top:8px"><div><label for="prMk" style="margin-top:0">Markup on plan prices (%)</label><input id="prMk" type="number" min="0"></div>
+      <div class="row" style="margin-top:8px"><div><label for="prMk" style="margin-top:0">Bots markup (%)</label><input id="prMk" type="number" min="0"></div>
         <div><label for="prRate" style="margin-top:0">KES per 1 XD (used only if a plan has no KSH price)</label><input id="prRate" type="number" min="0" step="0.01"></div></div>
+      <div class="row" style="margin-top:8px"><div><label for="prPm" style="margin-top:0">Panel servers markup (%)</label><input id="prPm" type="number" min="0"></div>
+        <div><label for="prBm" style="margin-top:0">Social boosts markup (%)</label><input id="prBm" type="number" min="0"></div></div>
+      <label>Sections shown on /pro</label>
+      <div class="row"><label class="sw"><input type="checkbox" id="prBotsOn"><span>🤖 Bots</span></label><label class="sw"><input type="checkbox" id="prPanelsOn"><span>🖥️ Panels</span></label><label class="sw"><input type="checkbox" id="prBoostsOn"><span>📈 Boosts</span></label></div>
       <label class="sw" style="margin-top:12px"><input type="checkbox" id="prOn"><span>Show the /pro page and Bots links on the site</span></label>
       <div class="msg err" id="prErr"></div><div class="msg ok" id="prOk"></div>
       <div class="acts"><button class="btn sm" id="prSave">Save</button><button class="btn ghost sm" id="prTest">Test connection</button><button class="btn ghost sm" id="prClear">Remove key</button></div>
       <div id="prTestOut" style="margin-top:10px"></div>
+    </div>
+    <div class="card" style="margin-bottom:14px"><strong>Social boosts catalogue</strong>
+      <p class="mute" style="font-size:13px;margin:4px 0 8px">The supplier has thousands of services. Sync copies them into your store so customers can browse quickly. It also runs automatically every evening.</p>
+      <div class="msg" id="prSyncInfo"></div>
+      <div class="acts"><button class="btn sm" id="prSync">Sync services now</button><button class="btn ghost sm" id="prRetry">Retry rejected paid orders</button></div>
+      <div class="msg" id="prSyncOut"></div>
     </div>
     <div class="card"><strong>Bots on your reseller account</strong>
       <div class="acts"><button class="btn ghost sm" id="prBotsBtn">Load bots</button></div><div id="prBots"></div></div>
@@ -198,14 +208,15 @@ function detail(o){
   [['Status',pretty(o.status)],['Service',o.service_id+' · '+o.service_name],['Quantity',o.quantity],['Amount',kes(o.amount)],['Phone',o.phone],
    ['Link',o.link],['Receipt',o.receipt||'—'],['Pay message',o.pay_message||'—'],['Supplier order',o.orbit_order||'—'],
    ['Supplier status',(o.orbit_status||'—')+(o.remains!=null?' · remains '+o.remains:'')],['Supplier error',o.orbit_error||'—'],
-   ...(o.meta&&o.meta.kind==='bot'?[['App name',o.meta.app_name],['Plan',o.meta.days+' days'],['Bot',o.meta.template_name||'—'],['Bot ID',o.meta.bot_id||'not deployed'],['Bot status',o.meta.bot_status||'—'],['Session',o.meta.has_session?'waiting (deleted after deploy)':'deleted']]:[]),['Promo',o.coupon?o.coupon+' (−KES '+o.discount+')':'—'],['Refunded',o.refund_amount?'KES '+o.refund_amount:'—'],['Placed',new Date(o.created_at).toLocaleString()],['Notes',o.notes||'—']].forEach(([k,v])=>{dl.appendChild(el('dt',null,k));dl.appendChild(el('dd',null,v))});
+   ...(o.meta&&o.meta.kind==='panel'?[['Panel plan',o.meta.plan_name],['Username',o.meta.username],['Panel link',o.meta.panel_url||'not created'],['Server',o.meta.address||'—'],['Password',o.meta.has_session?'waiting (deleted after creation)':'deleted'],['Uncertain?',o.meta.uncertain?'⚠️ yes, check the BWM dashboard':'no']]:[]),...(o.meta&&o.meta.kind==='boost'?[['BWM service',o.meta.provider+' #'+o.meta.bwm_id],['Uncertain?',o.meta.uncertain?'⚠️ yes, check the BWM dashboard':'no']]:[]),...(o.meta&&o.meta.kind==='bot'?[['App name',o.meta.app_name],['Plan',o.meta.days+' days'],['Bot',o.meta.template_name||'—'],['Bot ID',o.meta.bot_id||'not deployed'],['Bot status',o.meta.bot_status||'—'],['Session',o.meta.has_session?'waiting (deleted after deploy)':'deleted']]:[]),['Promo',o.coupon?o.coupon+' (−KES '+o.discount+')':'—'],['Refunded',o.refund_amount?'KES '+o.refund_amount:'—'],['Placed',new Date(o.created_at).toLocaleString()],['Notes',o.notes||'—']].forEach(([k,v])=>{dl.appendChild(el('dt',null,k));dl.appendChild(el('dd',null,v))});
   b.appendChild(dl);
   if(o.items&&o.items.length){b.appendChild(el('strong',null,'Bundle items')).style.cssText='display:block;margin-top:12px';
     o.items.forEach(i=>b.appendChild(el('div','msg',i.quantity+' × '+i.name+' — '+(i.orbit_order?('#'+i.orbit_order+' · '+(i.status||'queued')):'not placed'))))}
   const a=el('div','acts');
   const act=async(action,value,msg)=>{
-    const {ok,d}=await api(`/admin/api/orders/${o.id}/action`,{action,value});
-    if(!ok)return toast(d.error||'Failed');toast(msg||'Done');detail(d.order);loadOrders();loadOverview();
+    const url=`/admin/api/orders/${o.id}/action`;let r=await api(url,{action,value});
+    if(!r.ok&&/may already have been created/.test(r.d.error||'')&&confirm(r.d.error+'\n\nRetry anyway?'))r=await api(url,{action,value,force:true});
+    if(!r.ok)return toast(r.d.error||'Failed');toast(msg||'Done');detail(r.d.order);loadOrders();loadOverview();
   };
   const btn=(t,f,c)=>{const x=el('button','btn sm '+(c||'ghost'),t);x.onclick=f;a.appendChild(x)};
   btn('Re-check payment',()=>act('check_payment'));
@@ -213,7 +224,8 @@ function detail(o){
   if(['paid','paid_unfulfilled'].includes(o.status)&&(!o.orbit_order||(o.items&&o.items.length)))btn('Retry placing order',()=>act('retry'),'');
   if(o.status!=='refunded'&&['partial','canceled','paid_unfulfilled','processing','completed'].includes(o.status))btn('Mark refunded…',async()=>{
     const v=prompt('Refund amount in KES (after you have sent it on M-Pesa)',o.suggested_refund||o.amount);if(v)act('refund',v,'Marked refunded')},'');
-  if(o.orbit_order)btn('Request supplier cancel',()=>{if(confirm('Request cancellation at the supplier?'))act('cancel')},'danger');
+  if(o.meta&&((o.meta.kind==='bot'&&!o.meta.bot_id)||(o.meta.kind==='panel'&&!o.meta.panel_url)))btn('Change '+(o.meta.kind==='bot'?'app name':'username')+'…',()=>{const v=prompt('New value',o.meta.app_name||o.meta.username);if(v)act('set_meta',v,'Updated')},'');
+  if(o.orbit_order&&!(o.meta&&o.meta.kind))btn('Request supplier cancel',()=>{if(confirm('Request cancellation at the supplier?'))act('cancel')},'danger');
   const wa=el('a','btn sm ghost','💬 WhatsApp customer');wa.target='_blank';wa.rel='noopener';
   wa.href='https://wa.me/'+o.phone+'?text='+encodeURIComponent('Hi, about your order '+o.public_id+' on {{ site }}: ');a.appendChild(wa);
   b.appendChild(a);
@@ -354,12 +366,13 @@ $('#bdAdd').onclick=async()=>{
 
 async function loadPro(){
   const {d}=await api('/admin/api/pro');if(!d.ok)return;
-  $('#prBase').value=d.base||'';$('#prBase').placeholder=d.default_base;$('#prMk').value=d.markup;$('#prRate').value=d.xd_rate;$('#prOn').checked=d.enabled;
+  $('#prBase').value=d.base||'';$('#prBase').placeholder=d.default_base;$('#prMk').value=d.markup;$('#prRate').value=d.xd_rate;$('#prOn').checked=d.enabled;$('#prPm').value=d.panel_markup;$('#prBm').value=d.boost_markup;$('#prBotsOn').checked=d.bots_on;$('#prPanelsOn').checked=d.panels_on;$('#prBoostsOn').checked=d.boosts_on;
+  $('#prSyncInfo').textContent=(+d.sync_count?d.sync_count+' services synced'+(d.sync_at?' · last sync '+new Date(d.sync_at).toLocaleString():''):'No services synced yet. Tap "Sync services now".');
   $('#prKey').value='';$('#prKeyHint').textContent=d.key_set?'(a key is saved: '+d.key_hint+')':'(no key saved yet)';
 }
 async function saveFor(extra){
   $('#prErr').textContent='';$('#prOk').textContent='';
-  const {ok,d}=await api('/admin/api/pro',{base:$('#prBase').value.trim(),key:$('#prKey').value.trim(),markup:$('#prMk').value,xd_rate:$('#prRate').value,enabled:$('#prOn').checked,...extra});
+  const {ok,d}=await api('/admin/api/pro',{base:$('#prBase').value.trim(),key:$('#prKey').value.trim(),markup:$('#prMk').value,xd_rate:$('#prRate').value,enabled:$('#prOn').checked,panel_markup:$('#prPm').value,boost_markup:$('#prBm').value,bots_on:$('#prBotsOn').checked,panels_on:$('#prPanelsOn').checked,boosts_on:$('#prBoostsOn').checked,...extra});
   if(!ok){$('#prErr').textContent=d.error||'Failed';return false}
   $('#prOk').textContent='Saved.';loadPro();return true;
 }
@@ -375,7 +388,13 @@ $('#prTest').onclick=async()=>{
   const tb=el('table');const hd=el('tr');['Plan','Cost XD','Cost KSH','Customer pays (KES)'].forEach(x=>hd.appendChild(el('th',null,x)));tb.appendChild(hd);
   d.tiers.forEach(t=>{const r=el('tr');[t.label,t.xd==null?'—':t.xd,t.ksh==null?'—':t.ksh,t.price].forEach(v=>r.appendChild(el('td',null,v)));tb.appendChild(r)});
   const sc=el('div','scroll');sc.appendChild(tb);out.appendChild(sc);
+  if((d.plans||[]).length){out.appendChild(el('div','msg mute','Panel plans:'));const t2=el('table');const h2=el('tr');['Plan','Cost XD','Cost KSH','Customer pays (KES)'].forEach(x=>h2.appendChild(el('th',null,x)));t2.appendChild(h2);
+    d.plans.forEach(p=>{const r=el('tr');[p.name,p.xd==null?'—':p.xd,p.ksh==null?'—':p.ksh,p.price].forEach(v=>r.appendChild(el('td',null,v)));t2.appendChild(r)});const s2=el('div','scroll');s2.appendChild(t2);out.appendChild(s2)}
 };
+$('#prSync').onclick=async()=>{const o=$('#prSyncOut');o.className='msg';o.textContent='Syncing… this can take up to a minute.';
+  const {ok,d}=await api('/admin/api/pro/sync',{});o.className='msg '+(ok?'ok':'err');o.textContent=ok?('Done: '+d.count+' services synced.'):(d.error||'Failed');if(ok)loadPro()};
+$('#prRetry').onclick=async()=>{const o=$('#prSyncOut');o.className='msg';o.textContent='Retrying…';
+  const {ok,d}=await api('/admin/api/pro/retry-all',{});o.className='msg '+(ok?'ok':'err');o.textContent=ok?('Fixed '+d.fixed+' order(s), skipped '+d.skipped+'. Skipped ones need a manual check.'):(d.error||'Failed');loadOverview()};
 $('#prBotsBtn').onclick=async()=>{
   const box=$('#prBots');box.textContent='Loading…';const {ok,d}=await api('/admin/api/pro/bots');box.textContent='';
   if(!ok)return box.appendChild(el('div','msg err',d.error||'Failed'));
