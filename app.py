@@ -86,7 +86,7 @@ def robots():
 @app.get("/sitemap.xml")
 def sitemap():
     base = site_base()
-    urls = ["/", "/terms", "/privacy"] + ["/" + p["slug"] for p in nav_platforms()]
+    urls = ["/", "/terms", "/privacy"] + (["/pro"] if c.pro_cfg()["key"] and c.pro_cfg()["enabled"] else []) + ["/" + p["slug"] for p in nav_platforms()]
     xml = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + \
           "".join(f"<url><loc>{base}{u}</loc></url>" for u in urls) + "</urlset>"
     return Response(xml, mimetype="application/xml")
@@ -119,7 +119,8 @@ def config():
     s = c.get_settings()
     return jsonify({"announcement": s.get("announcement", ""), "maintenance": s.get("maintenance") == "1",
                     "whatsapp": c.WHATSAPP, "min_order": c.MIN_ORDER_KES,
-                    "channel": s.get("channel", "")})
+                    "channel": s.get("channel", ""),
+                    "pro": bool(c.pro_cfg()["key"] and c.pro_cfg()["enabled"])})
 
 
 @app.get("/api/services")
@@ -168,8 +169,32 @@ def checkout():
     phone = c.norm_phone(str(b.get("phone", "")))
     if not phone:
         return err("Enter a valid M-Pesa number, e.g. 0712345678.")
-    link = str(b.get("link", "")).strip()
-    if not re.fullmatch(r"https?://\S{4,500}", link):
+    meta, link = None, str(b.get("link", "")).strip()
+    if b.get("pro_days"):
+        app_name = str(b.get("app_name", "")).strip().lower()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,38}[a-z0-9]", app_name):
+            return err("App name must be 3 to 40 characters: lowercase letters, numbers and hyphens.")
+        session = str(b.get("session_id", "")).strip()
+        if not re.fullmatch(r"\S{8,10000}", session):
+            return err("Paste your full session ID (it has no spaces).")
+        try:
+            tid, tname = str(b.get("template_id", "")).strip(), ""
+            tpls = c.pro_catalog()["templates"]
+            if tid:
+                t = next((x for x in tpls if x["id"] == tid), None)
+                if not t:
+                    return err("Choose a valid bot.")
+                tname = t["name"]
+            elif tpls:
+                return err("Choose which bot you want to deploy.")
+            if c.pro_name_taken(app_name):
+                return err("That app name is already taken. Please choose another.")
+        except RuntimeError:
+            return err("Bot hosting is temporarily unavailable.", 503)
+        link = "bot:" + app_name
+        meta = {"kind": "bot", "app_name": app_name, "days": int(b["pro_days"]), "template_id": tid,
+                "template_name": tname, "session_id": session}
+    elif not re.fullmatch(r"https?://\S{4,500}", link):
         return err("Enter a valid link starting with https://")
     ip = client_ip()
     if b.get("code") and too_many(ip):
@@ -196,9 +221,10 @@ def checkout():
     for _ in range(5):
         try:
             o = c.db("POST", "orders", body={
-                "public_id": c.new_public_id(), "service_id": q["service_id"], "service_name": q["name"],
+                "public_id": c.new_public_id(), "service_id": q["service_id"],
+                "service_name": q["name"] + (" \u00b7 " + meta["app_name"] if meta else ""),
                 "link": link, "quantity": q["quantity"], "amount": amount, "phone": phone, "ip": ip,
-                "coupon": q["coupon"], "discount": q["discount"], "items": q["items"]})[0]
+                "coupon": q["coupon"], "discount": q["discount"], "items": q["items"], "meta": meta})[0]
             break
         except RuntimeError as e:
             if "23505" not in str(e):
@@ -212,6 +238,7 @@ def checkout():
         return jsonify({"ok": True, "public_id": o["public_id"], "amount": amount})
     msg = r.get("error") or "Could not start M-Pesa payment."
     c.patch(o["id"], {"status": "payment_failed", "pay_message": str(msg)[:200]})
+    c.strip_session(o)
     if tl_code >= 500 or tl_code in (401, 403):
         return err("M-Pesa payments are temporarily unavailable. Please try again shortly or contact support.", 502)
     return err(str(msg), 502)
@@ -234,6 +261,14 @@ def bundles():
         return jsonify({"ok": True, "bundles": []})
 
 
+def bot_view(o):
+    m = o.get("meta") or {}
+    if m.get("kind") != "bot":
+        return None
+    return {"app_name": m.get("app_name"), "days": m.get("days"), "template": m.get("template_name"),
+            "status": m.get("bot_status"), "expires_at": m.get("expires_at")}
+
+
 def public_view(o):
     items = [{"name": i.get("name"), "quantity": i.get("quantity"), "status": i.get("status")} for i in (o.get("items") or [])]
     return {"public_id": o["public_id"], "service": o["service_name"], "quantity": o["quantity"],
@@ -241,7 +276,7 @@ def public_view(o):
             "message": o.get("pay_message") if o["status"] == "payment_failed" else None,
             "remains": o.get("remains"), "phone": c.mask_phone(o["phone"]), "created_at": o["created_at"],
             "items": items, "discount": o.get("discount") or 0, "coupon": o.get("coupon"),
-            "refund_amount": o.get("refund_amount")}
+            "refund_amount": o.get("refund_amount"), "bot": bot_view(o)}
 
 
 @app.get("/api/order/<pid>")
@@ -397,6 +432,10 @@ def admin_orders():
 
 
 def adm(o):
+    m = o.get("meta")
+    if isinstance(m, dict) and "session_id" in m:     # never send the customer's session ID to the browser
+        o["meta"] = {k: v for k, v in m.items() if k != "session_id"}
+        o["meta"]["has_session"] = True
     o["suggested_refund"] = c.suggest_refund(o) if o["status"] in ("partial", "canceled", "paid_unfulfilled") and not o.get("refunded_at") else None
     return o
 
@@ -465,7 +504,8 @@ def admin_settings_get():
         return g
     c._cache.pop("settings", None)
     plats = sorted({c.detect_platform(str(x.get("category") or ""), str(x.get("name") or "")) for x in c.get_services()})
-    return jsonify({"ok": True, "settings": c.get_settings(), "platforms": plats})
+    st = {k: v for k, v in c.get_settings().items() if not k.startswith("pro_")}
+    return jsonify({"ok": True, "settings": st, "platforms": plats})
 
 
 @app.post("/admin/api/settings")
@@ -761,6 +801,122 @@ def admin_bundles_post():
     else:
         c.db("POST", "bundles", body=row)
     return jsonify({"ok": True})
+
+
+# ------------------------------------------------------------------ PRO: bot hosting
+@app.get("/pro")
+def pro_page():
+    return render_template("pro.html")
+
+
+@app.get("/PRO")
+def pro_upper():
+    from flask import redirect
+    return redirect("/pro", 301)
+
+
+@app.get("/api/pro/catalog")
+def pro_catalog_api():
+    cfg = c.pro_cfg()
+    if not cfg["key"] or not cfg["enabled"]:
+        return jsonify({"ok": True, "enabled": False})
+    try:
+        cat = c.pro_catalog()
+        tiers = [{"days": t["days"], "label": t["label"], "price": c.pro_tier_price(t)} for t in cat["tiers"]]
+    except Exception:  # noqa: BLE001
+        return jsonify({"ok": True, "enabled": False})
+    return jsonify({"ok": True, "enabled": True, "templates": cat["templates"], "tiers": tiers})
+
+
+@app.get("/api/pro/check")
+def pro_check():
+    name = request.args.get("name", "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,38}[a-z0-9]", name):
+        return jsonify({"ok": True, "valid": False, "available": False})
+    try:
+        return jsonify({"ok": True, "valid": True, "available": not c.pro_name_taken(name)})
+    except Exception:  # noqa: BLE001
+        return jsonify({"ok": True, "valid": True, "available": True})
+
+
+@app.get("/admin/api/pro")
+def admin_pro_get():
+    g = admin_guard()
+    if g:
+        return g
+    cfg = c.pro_cfg()
+    k = cfg["key"]
+    return jsonify({"ok": True, "base": c.get_settings().get("pro_base", ""), "default_base": "https://pro.bwmxmd.co.ke/api/v1",
+                    "key_set": bool(k), "key_hint": ("\u2022\u2022\u2022\u2022" + k[-4:]) if len(k) > 8 else ("set" if k else ""),
+                    "enabled": cfg["enabled"], "markup": cfg["markup"], "xd_rate": cfg["xd_rate"]})
+
+
+@app.post("/admin/api/pro")
+def admin_pro_post():
+    g = admin_guard()
+    if g:
+        return g
+    b = request.get_json(silent=True) or {}
+    base = str(b.get("base", "")).strip().rstrip("/")
+    if base and not re.fullmatch(r"https://[\w.-]+(:\d+)?(/[\w./-]*)?", base):
+        return err("API address must start with https://")
+    try:
+        markup, rate = float(b.get("markup", 30)), float(b.get("xd_rate", 1.39))
+    except (TypeError, ValueError):
+        return err("Markup and XD rate must be numbers.")
+    if not 0 <= markup <= 1000 or not 0 < rate <= 10000:
+        return err("Markup must be 0 to 1000 and the XD rate above 0.")
+    rows = {"pro_base": base, "pro_enabled": "1" if b.get("enabled") else "0", "pro_markup": markup, "pro_xd_rate": rate}
+    key = str(b.get("key", "")).strip()
+    if b.get("clear_key"):
+        rows["pro_key"] = ""
+    elif key:
+        if len(key) < 12 or re.search(r"\s", key):
+            return err("That API key doesn't look right.")
+        rows["pro_key"] = key
+    c.save_settings(rows)
+    c._cache.pop("pro_catalog", None)
+    return jsonify({"ok": True})
+
+
+@app.post("/admin/api/pro/test")
+def admin_pro_test():
+    g = admin_guard()
+    if g:
+        return g
+    c._cache.pop("pro_catalog", None)
+    bal, code = c.bwm("GET", "/account/balance")
+    if not bal.get("success"):
+        return jsonify({"ok": False, "error": f"Connection failed ({code}): {str(bal.get('error') or bal)[:160]}"})
+    try:
+        cat = c.pro_catalog()
+    except Exception as e:  # noqa: BLE001
+        return jsonify({"ok": False, "error": f"Connected, but could not load bot plans: {e}"})
+    return jsonify({"ok": True, "balance": bal.get("data"), "templates": len(cat["templates"]),
+                    "tiers": [{"days": t["days"], "label": t["label"], "xd": t["xd"], "ksh": t["ksh"],
+                               "price": c.pro_tier_price(t)} for t in cat["tiers"]]})
+
+
+@app.get("/admin/api/pro/bots")
+def admin_pro_bots():
+    g = admin_guard()
+    if g:
+        return g
+    d, _ = c.bwm("GET", "/bots")
+    if not d.get("success"):
+        return err(str(d.get("error") or "Could not load bots")[:160], 502)
+    return jsonify({"ok": True, "bots": d.get("data") if isinstance(d.get("data"), list) else []})
+
+
+@app.post("/admin/api/pro/bots/<bid>/<act>")
+def admin_pro_bot_action(bid, act):
+    g = admin_guard()
+    if g:
+        return g
+    if act not in ("start", "stop", "restart") or not re.fullmatch(r"[\w-]{4,64}", bid):
+        return err("Bad request")
+    d, code = c.bwm("POST", f"/bots/{bid}/{act}", {})
+    return jsonify({"ok": bool(d.get("success")), "error": None if d.get("success") else str(d.get("error") or d)[:160]}), (200 if d.get("success") else 502)
 
 
 # ------------------------------------------------------------------ SEO platform pages (keep last: catch-all)

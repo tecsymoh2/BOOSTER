@@ -115,6 +115,7 @@ create table if not exists settings (key text primary key, value text);
 alter table orders add column if not exists coupon text;
 alter table orders add column if not exists discount int not null default 0;
 alter table orders add column if not exists items jsonb;
+alter table orders add column if not exists meta jsonb;
 alter table orders add column if not exists refund_amount int;
 alter table orders add column if not exists refunded_at timestamptz;
 create table if not exists coupons (
@@ -292,7 +293,8 @@ def db(method, table, params=None, body=None, prefer=None):
     raise RuntimeError("DB unsupported method")
 
 
-DEFAULTS = {"markup": "30", "announcement": "", "maintenance": "0", "hidden": "", "channel": "", "platform_markup": "{}"}
+DEFAULTS = {"markup": "30", "announcement": "", "maintenance": "0", "hidden": "", "channel": "", "platform_markup": "{}",
+            "pro_enabled": "1", "pro_base": "", "pro_key": "", "pro_markup": "30", "pro_xd_rate": "1.39"}
 
 
 def get_settings():
@@ -528,6 +530,8 @@ def get_order(pid):
 
 def fulfill(o):
     """Place the order (or each bundle item) with Orbit after payment is confirmed. Idempotent per order/item."""
+    if (o.get("meta") or {}).get("kind") == "bot":
+        return fulfill_bot(o)
     if o.get("items"):
         items, errs = o["items"], []
         for i, it in enumerate(items):
@@ -579,6 +583,8 @@ def reconcile(o):
     if st in ("FAILED", "CANCELLED"):
         rows = patch(o["id"], {"status": "payment_failed", "pay_message": p.get("message") or st},
                      {"status": "eq.awaiting_payment"})
+        if rows:
+            strip_session(rows[0])
         return rows[0] if rows else o
     return o
 
@@ -607,6 +613,8 @@ def _int(x):
 
 
 def refresh_orbit(o):
+    if (o.get("meta") or {}).get("kind") == "bot":
+        return refresh_bot(o)
     if not o.get("orbit_order") or o["status"] not in ("processing", "paid", "partial"):
         return o
     if o.get("items"):
@@ -717,7 +725,19 @@ def price_bundle(bd):
 def build_quote(b, phone=None):
     """Single source of truth for what a customer pays. Raises ValueError with a friendly message."""
     items = None
-    if b.get("bundle"):
+    if b.get("pro_days"):
+        try:
+            days = int(b["pro_days"])
+            cat = pro_catalog()
+        except (TypeError, ValueError, RuntimeError):
+            raise ValueError("Bot hosting is temporarily unavailable.")
+        if not pro_cfg()["enabled"]:
+            raise ValueError("Bot hosting is temporarily unavailable.")
+        tier = next((t for t in cat["tiers"] if t["days"] == days), None)
+        if not tier:
+            raise ValueError("Choose a valid plan.")
+        name, qty, sid, base = f"Bot hosting \u00b7 {tier['label']}", days, "bot", pro_tier_price(tier)
+    elif b.get("bundle"):
         bd = get_bundle(str(b["bundle"]))
         if not bd or not bd.get("active"):
             raise ValueError("That bundle is not available.")
@@ -798,6 +818,7 @@ def refund_candidates():
 
 
 def sync_processing(limit=40):
+    purge_old_sessions()
     n = 0
     for o in db("GET", "orders", {"status": "eq.processing", "select": "*", "order": "updated_at.asc", "limit": str(limit)}):
         try:
@@ -866,3 +887,136 @@ def send_summary(text):
         except requests.RequestException as e:
             sent.append(f"whatsapp failed: {str(e)[:60]}")
     return sent
+
+
+# ---------------------------------------------------------------- PRO: bot hosting via the BWM XMD API
+def pro_cfg():
+    s = get_settings()
+    try:
+        markup = float(s.get("pro_markup") or 30)
+    except ValueError:
+        markup = 30.0
+    try:
+        rate = float(s.get("pro_xd_rate") or 1.39)
+    except ValueError:
+        rate = 1.39
+    return {"base": (s.get("pro_base") or env("BWM_API_URL", "https://pro.bwmxmd.co.ke/api/v1")).rstrip("/"),
+            "key": (s.get("pro_key") or env("BWM_API_KEY")).strip(), "enabled": s.get("pro_enabled", "1") != "0",
+            "markup": max(markup, 0.0), "xd_rate": rate}
+
+
+def bwm(method, path, body=None, params=None, timeout=25):
+    cfg = pro_cfg()
+    if not cfg["key"]:
+        return {"success": False, "error": "BWM API key is not configured"}, 500
+    try:
+        r = requests.request(method, cfg["base"] + path, json=body, params=params, timeout=timeout,
+                             headers={"Authorization": f"Bearer {cfg['key']}"})
+        d = _json(r)
+        return (d if isinstance(d, dict) else {"success": False, "error": "Bad response"}), r.status_code
+    except requests.RequestException as e:
+        return {"success": False, "error": f"Provider unreachable: {str(e)[:80]}"}, 502
+
+
+def pro_catalog():
+    def load():
+        p, _ = bwm("GET", "/bots/pricing")
+        if not (p.get("success") and isinstance(p.get("data"), list)):
+            raise RuntimeError("Bot pricing unavailable")
+        t, _ = bwm("GET", "/bots/templates")
+        raw = t.get("data") if t.get("success") else []
+        if isinstance(raw, dict):
+            raw = raw.get("templates") or []
+        tpls = []
+        for x in raw if isinstance(raw, list) else []:
+            if not isinstance(x, dict):
+                continue
+            tid = str(x.get("id") or x.get("template_id") or "")
+            if tid:
+                tpls.append({"id": tid, "name": str(x.get("name") or x.get("title") or x.get("label") or "Bot")[:60],
+                             "description": str(x.get("description") or x.get("summary") or "")[:160]})
+        tiers = []
+        for x in p["data"]:
+            try:
+                tiers.append({"days": int(x["days"]), "label": str(x.get("label") or f"{int(x['days'])} days"),
+                              "xd": float(x["price_xd"]) if x.get("price_xd") is not None else None,
+                              "ksh": float(x["price_ksh"]) if x.get("price_ksh") is not None else None})
+            except (KeyError, TypeError, ValueError):
+                continue
+        if not tiers:
+            raise RuntimeError("No bot plans available")
+        return {"templates": tpls, "tiers": sorted(tiers, key=lambda t: t["days"])}
+    return cached("pro_catalog", 120, load)
+
+
+def pro_tier_price(t):
+    cfg = pro_cfg()
+    base = t["ksh"] if t.get("ksh") is not None else (t["xd"] * cfg["xd_rate"] if t.get("xd") is not None else None)
+    if base is None:
+        raise ValueError("This plan is temporarily unavailable.")
+    return max(math.ceil(base * (1 + cfg["markup"] / 100.0)), MIN_ORDER_KES)
+
+
+def pro_name_taken(name):
+    rows = _run("SELECT 1 FROM orders WHERE service_id = 'bot' AND meta->>'app_name' = %s "
+                "AND NOT (status = 'payment_failed' OR (status = 'awaiting_payment' AND created_at < now() - interval '20 minutes')) LIMIT 1",
+                [name])
+    if rows:
+        return True
+    d, _ = bwm("GET", "/bots")
+    return any(isinstance(b, dict) and str(b.get("app_name", "")).lower() == name
+               for b in (d.get("data") if isinstance(d.get("data"), list) else []))
+
+
+def strip_session(o):
+    m = dict(o.get("meta") or {})
+    if "session_id" in m:
+        m.pop("session_id")
+        patch(o["id"], {"meta": m})
+
+
+def purge_old_sessions():
+    try:
+        _run("UPDATE orders SET meta = meta - 'session_id' WHERE meta->>'session_id' IS NOT NULL "
+             "AND status IN ('payment_failed','awaiting_payment') AND created_at < now() - interval '1 day'")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def fulfill_bot(o):
+    m = dict(o.get("meta") or {})
+    if not m.get("bot_id"):
+        d, _ = bwm("GET", "/bots")     # a previous attempt may have deployed it before timing out
+        for b in (d.get("data") if isinstance(d.get("data"), list) else []):
+            if isinstance(b, dict) and str(b.get("app_name", "")).lower() == m.get("app_name"):
+                m["bot_id"], m["bot_status"], m["expires_at"] = str(b.get("id", "")), b.get("status"), b.get("expires_at")
+    if not m.get("bot_id"):
+        body = {"app_name": m["app_name"], "session_id": m.get("session_id", ""), "days": int(m["days"])}
+        if m.get("template_id"):
+            body["template_id"] = m["template_id"]
+        d, _ = bwm("POST", "/bots/deploy", body, timeout=28)
+        data = d.get("data") if isinstance(d.get("data"), dict) else None
+        if not (d.get("success") and data):
+            rows = patch(o["id"], {"status": "paid_unfulfilled", "orbit_error": str(d.get("error") or d)[:300]})
+            return rows[0] if rows else o
+        m["bot_id"], m["bot_status"] = str(data.get("id", "")), data.get("status")
+    m.pop("session_id", None)           # no longer needed, delete it from our records
+    rows = patch(o["id"], {"status": "processing", "meta": m, "orbit_error": None})
+    return rows[0] if rows else o
+
+
+def refresh_bot(o):
+    m = dict(o.get("meta") or {})
+    if not m.get("bot_id") or o["status"] in ("awaiting_payment", "payment_failed", "refunded"):
+        return o
+    d, _ = bwm("GET", f"/bots/{m['bot_id']}")
+    data = d.get("data") if isinstance(d.get("data"), dict) else None
+    if not (d.get("success") and data):
+        return o
+    m["bot_status"] = str(data.get("status") or m.get("bot_status") or "")
+    m["expires_at"] = data.get("expires_at") or m.get("expires_at")
+    fields = {"meta": m}
+    if o["status"] in ("processing", "paid") and m["bot_status"].lower() in ("running", "active", "online", "live"):
+        fields["status"] = "completed"
+    rows = patch(o["id"], fields)
+    return rows[0] if rows else o
