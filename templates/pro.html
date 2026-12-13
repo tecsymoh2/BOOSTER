@@ -1,30 +1,66 @@
 {% extends "base.html" %}
-{% block title %}WhatsApp bot hosting: deploy with M-Pesa | {{ site }}{% endblock %}
-{% block desc %}Deploy your WhatsApp bot in minutes. Choose a plan, add your session ID and pay with M-Pesa. No sign-up.{% endblock %}
+{% block title %}PRO: bot hosting, panel servers and social boosts | {{ site }}{% endblock %}
+{% block desc %}Deploy a WhatsApp bot, get a hosting panel or order social media boosts. Pay with M-Pesa, no sign-up.{% endblock %}
 {% block head %}<link rel="canonical" href="{{ canonical }}">{% endblock %}
 {% block body %}
 {% include "_nav.html" %}
 <header class="hero sm"><div class="wrap">
-  <span class="pill">🤖 Bot hosting</span>
-  <h1>Deploy your <em>WhatsApp bot</em></h1>
-  <p>Pick a bot and a plan, add your session ID and pay with M-Pesa. We deploy it for you automatically.</p>
+  <span class="pill">⚡ PRO</span>
+  <h1>Bots, panels <em>&amp; boosts</em></h1>
+  <p>Deploy a WhatsApp bot, get a hosting panel or order social media boosts. Pay with M-Pesa and we handle the rest automatically.</p>
 </div></header>
-<main class="wrap" style="max-width:660px;padding-top:26px;padding-bottom:30px">
-  <div id="loading" class="center"><div class="spin"></div><div class="mute">Loading plans…</div></div>
-  <div id="off" class="card center" style="display:none"><div class="big">🛠️</div><h3>Bot hosting isn't available right now</h3><p class="mute">Please check back soon, or contact support.</p></div>
+<main class="wrap" style="max-width:680px;padding-top:22px;padding-bottom:30px">
+  <div id="loading" class="center"><div class="spin"></div><div class="mute">Loading…</div></div>
+  <div id="off" class="card center" style="display:none"><div class="big">🛠️</div><h3>PRO isn't available right now</h3><p class="mute">Please check back soon, or contact support.</p></div>
 
   <div id="form" style="display:none">
-    <div class="card" id="tplCard"><strong>1. Choose your bot</strong><div id="tpls" class="tplgrid"></div></div>
-    <div class="card" style="margin-top:14px"><strong>2. Choose a plan</strong><div id="tiers" class="tiers"></div></div>
-    <div class="card" style="margin-top:14px"><strong>3. Your bot details</strong>
-      <label for="app">App name</label>
-      <input id="app" maxlength="40" placeholder="e.g. john-bot" autocapitalize="none" autocomplete="off" spellcheck="false">
-      <div class="msg mute" id="appMsg">3 to 40 characters: lowercase letters, numbers and hyphens.</div>
-      <label for="sess">Session ID</label>
-      <textarea id="sess" rows="3" placeholder="Paste your session ID" autocapitalize="none" spellcheck="false"></textarea>
-      <div class="msg mute">🔒 Used once to deploy your bot, then deleted from our records. Never share it with anyone else.</div>
-    </div>
-    <div class="card" style="margin-top:14px"><strong>4. Pay with M-Pesa</strong>
+    <div class="seg" id="seg"></div>
+
+    <section id="sec-bots" class="sec">
+      <div class="card" id="tplCard"><strong>1. Choose your bot</strong><div id="tpls" class="tplgrid"></div></div>
+      <div class="card" style="margin-top:14px"><strong>2. Choose a plan</strong><div id="tiers" class="tiers"></div></div>
+      <div class="card" style="margin-top:14px"><strong>3. Your bot details</strong>
+        <label for="app">App name</label>
+        <input id="app" maxlength="40" placeholder="e.g. john-bot" autocapitalize="none" autocomplete="off" spellcheck="false">
+        <div class="msg mute" id="appMsg">3 to 40 characters: lowercase letters, numbers and hyphens.</div>
+        <label for="sess">Session ID</label>
+        <textarea id="sess" rows="3" placeholder="Paste your session ID" autocapitalize="none" spellcheck="false"></textarea>
+        <div class="msg mute">🔒 Used once to deploy your bot, then deleted from our records. Never share it with anyone else.</div>
+      </div>
+    </section>
+
+    <section id="sec-panels" class="sec" style="display:none">
+      <div class="card"><strong>1. Choose a plan</strong><div id="plans" class="tiers"></div></div>
+      <div class="card" style="margin-top:14px"><strong>2. Create your login</strong>
+        <label for="puser">Username</label>
+        <input id="puser" maxlength="30" placeholder="7 to 30 letters, numbers or _" autocapitalize="none" autocomplete="off" spellcheck="false">
+        <label for="ppass">Password</label>
+        <input id="ppass" type="password" maxlength="100" placeholder="At least 10 characters" autocomplete="new-password">
+        <div class="msg mute">🔒 Used once to create your server, then deleted from our records. We never show it again, so remember it.</div>
+      </div>
+    </section>
+
+    <section id="sec-boosts" class="sec" style="display:none">
+      <div class="card" id="bPick">
+        <div id="bPlatsBox"><strong>What do you want to grow?</strong><div class="plats" id="bPlats" style="margin-top:12px"></div></div>
+        <div id="bListBox" style="display:none">
+          <button type="button" class="btn ghost sm" id="bBack">← All platforms</button>
+          <h3 id="bTitle" style="margin:12px 0 8px"></h3>
+          <div class="chips" id="bChips"></div>
+          <input id="bQ" placeholder="Filter these services…" aria-label="Filter services">
+          <div class="list" id="bItems" style="margin-top:10px"></div>
+          <div class="center"><button type="button" class="btn ghost" id="bMore" style="display:none">Show more</button></div>
+        </div>
+      </div>
+      <div class="card" id="bOrder" style="display:none;margin-top:14px">
+        <strong id="bName"></strong><div class="msg mute" id="bInfo" style="white-space:pre-line"></div>
+        <label for="bLink">Link (public profile or post)</label><input id="bLink" type="url" inputmode="url" placeholder="https://…">
+        <label for="bQty">Quantity</label><input id="bQty" type="number" inputmode="numeric" min="1">
+        <div class="qchips" id="bQc"></div>
+      </div>
+    </section>
+
+    <div class="card" style="margin-top:14px"><strong>Pay with M-Pesa</strong>
       <div style="margin-top:10px"><button type="button" class="chip" id="promoToggle">🏷️ Have a promo code?</button></div>
       <div id="promoBox" style="display:none;margin-top:8px"><div style="display:flex;gap:8px"><input id="oCode" maxlength="20" placeholder="Enter code" style="text-transform:uppercase"><button type="button" class="btn ghost sm" id="oApply">Apply</button></div><div class="msg" id="oCodeMsg"></div></div>
       <div class="msg ok" id="oDisc" style="display:none;text-align:right;margin:10px 0 -8px"></div>
@@ -46,21 +82,39 @@
 {% block scripts %}
 <script>
 const kes=n=>'KES '+Number(n).toLocaleString('en-KE',{maximumFractionDigits:2});
+const slug=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 async function j(u,o){const r=await fetch(u,o);const d=await r.json().catch(()=>({}));return{ok:r.ok,d}}
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 const POST=b=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
-let TPL=[],TIERS=[],tpl='',tier=null,applied='',nameOk=false,nt=null,qt=null,timer=null;
+let MINORD=1;CFGP.then(d=>{MINORD=d.min_order||1});
+let mode='',tpl='',tier=null,plan=null,bsel=null,applied='',nameOk=false,nt=null,qt=null,timer=null;
+let bPlat='',bType='',bOff=0,bt=null;
 function show(id){['loading','off','form','wait','fail'].forEach(x=>$('#'+x).style.display=x===id?'block':'none')}
+const LABELS={bots:'🤖 Bots',panels:'🖥️ Panels',boosts:'📈 Boosts'};
+function setMode(m){
+  mode=m;document.querySelectorAll('#seg button').forEach(b=>b.classList.toggle('on',b.dataset.m===m));
+  ['bots','panels','boosts'].forEach(x=>$('#sec-'+x).style.display=x===m?'block':'none');
+  try{history.replaceState(null,'','#'+m)}catch(e){}resetPromo();total();
+}
 j('/api/pro/catalog').then(({d})=>{
   if(!d.enabled)return show('off');
-  TPL=d.templates||[];TIERS=d.tiers||[];
-  if(!TPL.length)$('#tplCard').style.display='none';
-  TPL.forEach((t,i)=>{const c=el('button','tplc');c.type='button';c.appendChild(el('b',null,t.name));if(t.description)c.appendChild(el('small',null,t.description));
-    c.onclick=()=>{tpl=t.id;document.querySelectorAll('.tplc').forEach(x=>x.classList.toggle('on',x===c))};$('#tpls').appendChild(c);if(i===0)c.click()});
-  TIERS.forEach((t,i)=>{const c=el('button','tierc');c.type='button';c.appendChild(el('b',null,t.label));c.appendChild(el('span',null,kes(t.price)));
-    c.onclick=()=>{tier=t;document.querySelectorAll('.tierc').forEach(x=>x.classList.toggle('on',x===c));total()};$('#tiers').appendChild(c);if(i===0)c.click()});
+  const P=d.products,seg=$('#seg');
+  Object.keys(LABELS).filter(k=>P[k]).forEach(k=>{const b=el('button',null,LABELS[k]);b.type='button';b.dataset.m=k;b.onclick=()=>setMode(k);seg.appendChild(b)});
+  if(P.bots){
+    const T=d.templates||[];if(!T.length)$('#tplCard').style.display='none';
+    T.forEach((t,i)=>{const c=el('button','tplc');c.type='button';c.appendChild(el('b',null,t.name));if(t.description)c.appendChild(el('small',null,t.description));
+      c.onclick=()=>{tpl=t.id;document.querySelectorAll('.tplc').forEach(x=>x.classList.toggle('on',x===c))};$('#tpls').appendChild(c);if(i===0)c.click()});
+    (d.tiers||[]).forEach((t,i)=>{const c=el('button','tierc');c.type='button';c.appendChild(el('b',null,t.label));c.appendChild(el('span',null,kes(t.price)));
+      c.onclick=()=>{tier=t;document.querySelectorAll('#tiers .tierc').forEach(x=>x.classList.toggle('on',x===c));total()};$('#tiers').appendChild(c);if(i===0)c.click()});
+  }
+  if(P.panels)(d.plans||[]).forEach((p,i)=>{const c=el('button','tierc');c.type='button';c.appendChild(el('b',null,p.name));if(p.ram)c.appendChild(el('small',null,p.ram+' RAM'));c.appendChild(el('span',null,kes(p.price)));
+    c.onclick=()=>{plan=p;document.querySelectorAll('#plans .tierc').forEach(x=>x.classList.toggle('on',x===c));total()};$('#plans').appendChild(c);if(i===0)c.click()});
+  if(P.boosts)loadBoostPlats();
   show('form');
+  const h=location.hash.slice(1);setMode(P[h]?h:Object.keys(LABELS).find(k=>P[k]));
 });
+
+/* ---------- bots: app name check ---------- */
 const NAME=/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
 $('#app').oninput=()=>{
   const v=$('#app').value.trim().toLowerCase(),m=$('#appMsg');nameOk=false;clearTimeout(nt);
@@ -70,39 +124,113 @@ $('#app').oninput=()=>{
   nt=setTimeout(async()=>{const {d}=await j('/api/pro/check?name='+encodeURIComponent(v));
     if(d.available){nameOk=true;m.className='msg ok';m.textContent='✓ '+v+' is available'}else{m.className='msg err';m.textContent='That name is taken. Try another.'}},400);
 };
+
+/* ---------- boosts ---------- */
+async function loadBoostPlats(){
+  const {d}=await j('/api/pro/boost/platforms'),box=$('#bPlats');box.textContent='';
+  (d.platforms||[]).forEach(p=>{const b=el('button','plat');b.type='button';const ic=el('div','ic',p.icon);ic.style.background='var(--bg)';ic.style.boxShadow='none';
+    b.appendChild(ic);b.appendChild(el('b',null,p.name));b.appendChild(el('small',null,p.count.toLocaleString()+' services'));b.onclick=()=>openPlat(p.name);box.appendChild(b)});
+}
+async function openPlat(name){
+  bPlat=name;bType='';$('#bQ').value='';$('#bPlatsBox').style.display='none';$('#bListBox').style.display='block';$('#bTitle').textContent=name;
+  const {d}=await j('/api/pro/boost/types?platform='+encodeURIComponent(name));const box=$('#bChips');box.textContent='';
+  const all=(d.types||[]).reduce((a,t)=>a+t.count,0);
+  const mk=(label,val,n)=>{const c=el('button','chip'+(bType===val?' on':''),label);c.type='button';c.appendChild(el('i',null,n));c.onclick=()=>{bType=val;document.querySelectorAll('#bChips .chip').forEach(x=>x.classList.toggle('on',x===c));loadBoosts(true)};box.appendChild(c)};
+  mk('All','',all);(d.types||[]).forEach(t=>mk(t.name,t.name,t.count));
+  document.querySelector('#bChips .chip').classList.add('on');loadBoosts(true);
+}
+async function loadBoosts(reset){
+  if(reset){bOff=0;$('#bItems').textContent=''}
+  const {d}=await j('/api/pro/boost/services?platform='+encodeURIComponent(bPlat)+'&type='+encodeURIComponent(bType)+'&q='+encodeURIComponent($('#bQ').value.trim())+'&offset='+bOff);
+  const box=$('#bItems');
+  (d.services||[]).forEach(s=>{
+    const row=el('div','card svc');row.onclick=()=>pickBoost(s);
+    const l=el('div');l.appendChild(el('div','n',s.title));
+    if(s.tags.length){const tg=el('div','tags');s.tags.forEach(x=>tg.appendChild(el('span','tg',x)));l.appendChild(tg)}
+    const m=el('div','m');m.appendChild(el('span','tag',s.type));m.appendChild(el('span',null,'Min '+s.min.toLocaleString()+' · Max '+s.max.toLocaleString()));l.appendChild(m);
+    const r=el('div');r.style.cssText='display:flex;gap:12px;align-items:center';const p=el('div','p');p.appendChild(document.createTextNode(kes(s.price)));p.appendChild(el('small',null,'per 1000'));
+    r.appendChild(p);r.appendChild(el('button','btn sm','Select'));row.appendChild(l);row.appendChild(r);box.appendChild(row)});
+  bOff+=(d.services||[]).length;$('#bMore').style.display=bOff<(d.total||0)?'inline-flex':'none';
+  if(!(d.services||[]).length&&reset)box.appendChild(el('div','center mute','No services match.'));
+}
+$('#bBack').onclick=()=>{$('#bListBox').style.display='none';$('#bPlatsBox').style.display='block'};
+$('#bMore').onclick=()=>loadBoosts(false);
+$('#bQ').oninput=()=>{clearTimeout(bt);bt=setTimeout(()=>loadBoosts(true),350)};
+function pickBoost(s){
+  bsel=s;$('#bOrder').style.display='block';$('#bName').textContent=s.title;
+  $('#bInfo').textContent=(s.tags.length?s.tags.join(' · ')+'\n':'')+kes(s.price)+' per 1000 · Min '+s.min.toLocaleString()+' · Max '+s.max.toLocaleString();
+  $('#bQty').min=s.min;$('#bQty').max=s.max;$('#bQty').value=s.min;
+  const qc=$('#bQc');qc.textContent='';
+  [...new Set([s.min,500,1000,2500,5000,10000,s.max].filter(v=>v>=s.min&&v<=s.max))].sort((a,b)=>a-b).slice(0,6).forEach(v=>{const c=el('button','chip',v.toLocaleString());c.type='button';c.onclick=()=>{$('#bQty').value=v;total()};qc.appendChild(c)});
+  total();$('#bOrder').scrollIntoView({behavior:'smooth',block:'center'});
+}
+$('#bQty').oninput=()=>total();
+
+/* ---------- shared pricing + promo ---------- */
+function base(){
+  if(mode==='bots')return tier?tier.price:0;
+  if(mode==='panels')return plan?plan.price:0;
+  if(mode==='boosts'){const q=Number($('#bQty').value)||0;return bsel&&q?Math.max(Math.ceil(bsel.price/1000*q),MINORD):0}
+  return 0;
+}
+function quoteBody(){
+  if(mode==='bots')return {pro_days:tier.days};
+  if(mode==='panels')return {pro_plan:plan.id};
+  return {pro_boost:bsel.uid,quantity:Number($('#bQty').value)||0};
+}
+function resetPromo(){applied='';$('#oCode').value='';$('#oCodeMsg').textContent='';$('#promoBox').style.display='none';$('#oDisc').style.display='none'}
 function total(){
-  $('#oTotal').textContent=tier?kes(tier.price):'KES 0';
+  $('#oTotal').textContent=kes(base());
   if(applied){clearTimeout(qt);qt=setTimeout(()=>requote(false),350)}else $('#oDisc').style.display='none';
 }
 async function requote(fromApply){
-  const {ok,d}=await j('/api/quote',POST({pro_days:tier.days,code:applied,phone:$('#phone').value.trim()}));const m=$('#oCodeMsg');
-  if(!ok){m.className='msg err';m.textContent=d.error||'Could not apply code.';if(fromApply)applied='';$('#oDisc').style.display='none';$('#oTotal').textContent=kes(tier.price);return}
+  if(!base()){applied='';return}
+  const {ok,d}=await j('/api/quote',POST({...quoteBody(),code:applied,phone:$('#phone').value.trim()}));const m=$('#oCodeMsg');
+  if(!ok){m.className='msg err';m.textContent=d.error||'Could not apply code.';if(fromApply)applied='';$('#oDisc').style.display='none';$('#oTotal').textContent=kes(base());return}
   $('#oTotal').textContent=kes(d.total);
   if(d.discount>0){$('#oDisc').textContent='Promo '+d.coupon+': −'+kes(d.discount);$('#oDisc').style.display='block';m.className='msg ok';m.textContent='Code applied ✓'}
   else{m.className='msg mute';m.textContent='Code accepted, but gives no discount on this order.'}
 }
 $('#promoToggle').onclick=()=>{const b=$('#promoBox');b.style.display=b.style.display==='none'?'block':'none'};
 $('#oApply').onclick=()=>{const c=$('#oCode').value.trim().toUpperCase();if(!c){$('#oCodeMsg').className='msg err';$('#oCodeMsg').textContent='Enter a code first.';return}applied=c;requote(true)};
+
+/* ---------- pay ---------- */
 $('#pay').onclick=async()=>{
-  const e=$('#err');e.textContent='';
-  const app=$('#app').value.trim().toLowerCase(),sess=$('#sess').value.trim(),phone=$('#phone').value.trim();
-  if(!tier)return e.textContent='Choose a plan.';
-  if(!NAME.test(app))return e.textContent='Enter a valid app name.';
-  if(!/^\S{8,}$/.test(sess))return e.textContent='Paste your full session ID (it has no spaces).';
+  const e=$('#err');e.textContent='';let body;
+  const phone=$('#phone').value.trim();
+  if(mode==='bots'){
+    const app=$('#app').value.trim().toLowerCase(),sess=$('#sess').value.trim();
+    if(!tier)return e.textContent='Choose a plan.';
+    if(!NAME.test(app))return e.textContent='Enter a valid app name.';
+    if(!/^\S{8,}$/.test(sess))return e.textContent='Paste your full session ID (it has no spaces).';
+    body={pro_days:tier.days,template_id:tpl,app_name:app,session_id:sess};
+  }else if(mode==='panels'){
+    const u=$('#puser').value.trim(),p=$('#ppass').value;
+    if(!plan)return e.textContent='Choose a plan.';
+    if(!/^[A-Za-z0-9_]{7,30}$/.test(u))return e.textContent='Username must be 7 to 30 letters, numbers or underscores.';
+    if(p.length<10)return e.textContent='Password must be at least 10 characters.';
+    body={pro_plan:plan.id,username:u,password:p};
+  }else{
+    const link=$('#bLink').value.trim(),q=Number($('#bQty').value);
+    if(!bsel)return e.textContent='Pick a service first.';
+    if(!/^https?:\/\/\S{4,}/.test(link))return e.textContent='Enter a valid link starting with https://';
+    if(!q||q<bsel.min||q>bsel.max)return e.textContent='Quantity must be between '+bsel.min+' and '+bsel.max+'.';
+    body={pro_boost:bsel.uid,link,quantity:q};
+  }
   if(!/^(?:\+?254|0)[17]\d{8}$/.test(phone.replace(/[\s-]/g,'')))return e.textContent='Enter a valid M-Pesa number, e.g. 0712345678.';
   if(!$('#acc').checked)return e.textContent='Please accept the Terms and Privacy Policy.';
   $('#pay').disabled=true;$('#pay').textContent='Sending prompt…';
-  const {ok,d}=await j('/api/checkout',POST({pro_days:tier.days,template_id:tpl,app_name:app,session_id:sess,phone,accepted:true,code:applied}));
+  const {ok,d}=await j('/api/checkout',POST({...body,phone,accepted:true,code:applied}));
   $('#pay').disabled=false;$('#pay').textContent='Pay with M-Pesa';
   if(!ok)return e.textContent=d.error||'Something went wrong. Please try again.';
-  try{const a=JSON.parse(localStorage.getItem('recent')||'[]').filter(x=>x.id!==d.public_id);a.unshift({id:d.public_id,name:'Bot '+app,t:Date.now()});localStorage.setItem('recent',JSON.stringify(a.slice(0,10)))}catch(x){}
+  try{const a=JSON.parse(localStorage.getItem('recent')||'[]').filter(x=>x.id!==d.public_id);a.unshift({id:d.public_id,name:'PRO '+mode,t:Date.now()});localStorage.setItem('recent',JSON.stringify(a.slice(0,10)))}catch(x){}
   $('#wAmt').textContent=kes(d.amount);$('#wId').textContent=d.public_id;show('wait');poll(d.public_id,0);
 };
 async function poll(id,n){
   const {ok,d}=await j('/api/order/'+id),o=d.order;
   if(ok&&o){
     if(o.status==='awaiting_payment'){if(n<60){timer=setTimeout(()=>poll(id,n+1),3000);return}location.href='/track/'+id;return}
-    if(o.status==='payment_failed'){$('#fMsg').textContent=(o.message||'The payment was cancelled or failed.')+' Your session ID was not used.';show('fail');return}
+    if(o.status==='payment_failed'){$('#fMsg').textContent=(o.message||'The payment was cancelled or failed.')+' Your private details were not used.';show('fail');return}
     location.href='/track/'+id;return;
   }
   if(n<60)timer=setTimeout(()=>poll(id,n+1),3000);else location.href='/track/'+id;
