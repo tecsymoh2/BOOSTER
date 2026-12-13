@@ -29,7 +29,7 @@ tr.click{cursor:pointer}tr.click:hover{background:var(--bg)}.scroll{overflow-x:a
   <div class="tabs">
     <button class="btn sm" data-tab="ov">Overview</button><button class="btn ghost sm" data-tab="or">Orders</button>
     <button class="btn ghost sm" data-tab="rf">Refunds</button><button class="btn ghost sm" data-tab="cp">Coupons</button>
-    <button class="btn ghost sm" data-tab="bd">Bundles</button><button class="btn ghost sm" data-tab="sv">Services</button><button class="btn ghost sm" data-tab="st">Settings</button>
+    <button class="btn ghost sm" data-tab="bd">Bundles</button><button class="btn ghost sm" data-tab="pr">🤖 Bots (PRO)</button><button class="btn ghost sm" data-tab="sv">Services</button><button class="btn ghost sm" data-tab="st">Settings</button>
   </div>
 
   <section id="t-ov">
@@ -91,6 +91,22 @@ tr.click{cursor:pointer}tr.click:hover{background:var(--bg)}.scroll{overflow-x:a
     <div id="bdlist"></div>
   </section>
 
+  <section id="t-pr" class="hide">
+    <div class="card" style="margin-bottom:14px"><strong>Bot hosting API (page: /pro)</strong>
+      <p class="mute" style="font-size:13px;margin:4px 0 0">Connect your BWM XMD reseller account. Customers pay by M-Pesa and the bot is deployed through this API.</p>
+      <label for="prBase">API address (leave blank for the default)</label><input id="prBase" type="url" placeholder="https://pro.bwmxmd.co.ke/api/v1">
+      <label for="prKey">API key <span id="prKeyHint" class="mute"></span></label><input id="prKey" type="password" autocomplete="off" placeholder="Paste a new key to set or change it">
+      <div class="row" style="margin-top:8px"><div><label for="prMk" style="margin-top:0">Markup on plan prices (%)</label><input id="prMk" type="number" min="0"></div>
+        <div><label for="prRate" style="margin-top:0">KES per 1 XD (used only if a plan has no KSH price)</label><input id="prRate" type="number" min="0" step="0.01"></div></div>
+      <label class="sw" style="margin-top:12px"><input type="checkbox" id="prOn"><span>Show the /pro page and Bots links on the site</span></label>
+      <div class="msg err" id="prErr"></div><div class="msg ok" id="prOk"></div>
+      <div class="acts"><button class="btn sm" id="prSave">Save</button><button class="btn ghost sm" id="prTest">Test connection</button><button class="btn ghost sm" id="prClear">Remove key</button></div>
+      <div id="prTestOut" style="margin-top:10px"></div>
+    </div>
+    <div class="card"><strong>Bots on your reseller account</strong>
+      <div class="acts"><button class="btn ghost sm" id="prBotsBtn">Load bots</button></div><div id="prBots"></div></div>
+  </section>
+
   <section id="t-st" class="hide"><div class="card">
     <label style="margin-top:0" for="mk">Markup on supplier price (%) — store-wide default</label><input id="mk" type="number" min="0" step="1">
     <label>Markup per platform (%) — leave blank to use the default</label><div id="pmBox" class="row" style="gap:8px"></div>
@@ -137,8 +153,8 @@ $('#logout').onclick=async()=>{await api('/admin/logout',{});showLogin()};
 
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('[data-tab]').forEach(x=>x.className='btn ghost sm');b.className='btn sm';
-  ['ov','or','rf','cp','bd','sv','st'].forEach(t=>$('#t-'+t).classList.toggle('hide',t!==b.dataset.tab));
-  ({ov:loadOverview,or:()=>{page=0;loadOrders()},rf:loadRefunds,cp:loadCoupons,bd:loadBundles,sv:loadServices,st:loadSettings})[b.dataset.tab]();
+  ['ov','or','rf','cp','bd','pr','sv','st'].forEach(t=>$('#t-'+t).classList.toggle('hide',t!==b.dataset.tab));
+  ({ov:loadOverview,or:()=>{page=0;loadOrders()},rf:loadRefunds,cp:loadCoupons,bd:loadBundles,pr:loadPro,sv:loadServices,st:loadSettings})[b.dataset.tab]();
 });
 const kes=n=>'KES '+Number(n||0).toLocaleString();
 const pretty=s=>s.replace(/_/g,' ');
@@ -182,7 +198,7 @@ function detail(o){
   [['Status',pretty(o.status)],['Service',o.service_id+' · '+o.service_name],['Quantity',o.quantity],['Amount',kes(o.amount)],['Phone',o.phone],
    ['Link',o.link],['Receipt',o.receipt||'—'],['Pay message',o.pay_message||'—'],['Supplier order',o.orbit_order||'—'],
    ['Supplier status',(o.orbit_status||'—')+(o.remains!=null?' · remains '+o.remains:'')],['Supplier error',o.orbit_error||'—'],
-   ['Promo',o.coupon?o.coupon+' (−KES '+o.discount+')':'—'],['Refunded',o.refund_amount?'KES '+o.refund_amount:'—'],['Placed',new Date(o.created_at).toLocaleString()],['Notes',o.notes||'—']].forEach(([k,v])=>{dl.appendChild(el('dt',null,k));dl.appendChild(el('dd',null,v))});
+   ...(o.meta&&o.meta.kind==='bot'?[['App name',o.meta.app_name],['Plan',o.meta.days+' days'],['Bot',o.meta.template_name||'—'],['Bot ID',o.meta.bot_id||'not deployed'],['Bot status',o.meta.bot_status||'—'],['Session',o.meta.has_session?'waiting (deleted after deploy)':'deleted']]:[]),['Promo',o.coupon?o.coupon+' (−KES '+o.discount+')':'—'],['Refunded',o.refund_amount?'KES '+o.refund_amount:'—'],['Placed',new Date(o.created_at).toLocaleString()],['Notes',o.notes||'—']].forEach(([k,v])=>{dl.appendChild(el('dt',null,k));dl.appendChild(el('dd',null,v))});
   b.appendChild(dl);
   if(o.items&&o.items.length){b.appendChild(el('strong',null,'Bundle items')).style.cssText='display:block;margin-top:12px';
     o.items.forEach(i=>b.appendChild(el('div','msg',i.quantity+' × '+i.name+' — '+(i.orbit_order?('#'+i.orbit_order+' · '+(i.status||'queued')):'not placed'))))}
@@ -334,6 +350,41 @@ $('#bdAdd').onclick=async()=>{
   const {ok,d}=await api('/admin/api/bundles',{action:'save',name:$('#bdName').value,icon:$('#bdIcon').value,description:$('#bdDesc').value,
     link_label:$('#bdLink').value,discount:$('#bdDisc').value||0,items});
   $('#bdErr').textContent=ok?'':(d.error||'Failed');if(ok){['bdName','bdIcon','bdDesc','bdLink','bdDisc','bdItems'].forEach(i=>$('#'+i).value='');toast('Bundle created');loadBundles()}
+};
+
+async function loadPro(){
+  const {d}=await api('/admin/api/pro');if(!d.ok)return;
+  $('#prBase').value=d.base||'';$('#prBase').placeholder=d.default_base;$('#prMk').value=d.markup;$('#prRate').value=d.xd_rate;$('#prOn').checked=d.enabled;
+  $('#prKey').value='';$('#prKeyHint').textContent=d.key_set?'(a key is saved: '+d.key_hint+')':'(no key saved yet)';
+}
+async function saveFor(extra){
+  $('#prErr').textContent='';$('#prOk').textContent='';
+  const {ok,d}=await api('/admin/api/pro',{base:$('#prBase').value.trim(),key:$('#prKey').value.trim(),markup:$('#prMk').value,xd_rate:$('#prRate').value,enabled:$('#prOn').checked,...extra});
+  if(!ok){$('#prErr').textContent=d.error||'Failed';return false}
+  $('#prOk').textContent='Saved.';loadPro();return true;
+}
+$('#prSave').onclick=()=>saveFor({});
+$('#prClear').onclick=()=>{if(confirm('Remove the saved API key? The /pro page will stop working until you add one.'))saveFor({clear_key:true,key:''})};
+$('#prTest').onclick=async()=>{
+  const out=$('#prTestOut');out.textContent='Testing…';
+  if(!(await saveFor({}))){out.textContent='';return}
+  const {d}=await api('/admin/api/pro/test',{});out.textContent='';
+  if(!d.ok){out.appendChild(el('div','msg err','❌ '+d.error));return}
+  const bal=d.balance&&typeof d.balance==='object'?JSON.stringify(d.balance):String(d.balance);
+  out.appendChild(el('div','msg ok','✅ Connected. Wallet: '+bal+' · '+d.templates+' bot template(s)'));
+  const tb=el('table');const hd=el('tr');['Plan','Cost XD','Cost KSH','Customer pays (KES)'].forEach(x=>hd.appendChild(el('th',null,x)));tb.appendChild(hd);
+  d.tiers.forEach(t=>{const r=el('tr');[t.label,t.xd==null?'—':t.xd,t.ksh==null?'—':t.ksh,t.price].forEach(v=>r.appendChild(el('td',null,v)));tb.appendChild(r)});
+  const sc=el('div','scroll');sc.appendChild(tb);out.appendChild(sc);
+};
+$('#prBotsBtn').onclick=async()=>{
+  const box=$('#prBots');box.textContent='Loading…';const {ok,d}=await api('/admin/api/pro/bots');box.textContent='';
+  if(!ok)return box.appendChild(el('div','msg err',d.error||'Failed'));
+  if(!d.bots.length)return box.appendChild(el('div','msg mute','No bots yet.'));
+  d.bots.forEach(b=>{const c=el('div','card');c.style.marginTop='10px';
+    c.appendChild(el('strong',null,b.app_name||b.id));c.appendChild(el('div','msg',(b.status||'')+(b.expires_at?' · expires '+new Date(b.expires_at).toLocaleDateString():'')));
+    const a=el('div','acts');['start','stop','restart'].forEach(act=>{const x=el('button','btn ghost sm',act[0].toUpperCase()+act.slice(1));
+      x.onclick=async()=>{const r=await api('/admin/api/pro/bots/'+encodeURIComponent(b.id)+'/'+act,{});toast(r.ok?'Done':(r.d.error||'Failed'))};a.appendChild(x)});
+    c.appendChild(a);box.appendChild(c)});
 };
 boot();
 </script>

@@ -56,7 +56,9 @@ function render(o){
   h.appendChild(el('strong',null,'Order '+o.public_id));h.appendChild(el('span','badge b-'+o.status,lab));c.appendChild(h);
   const tl=el('div','tl');for(let i=1;i<=4;i++)tl.appendChild(el('i',i<=step?'on':''));c.appendChild(tl);
   const tn=el('div','tlab');['Payment','Confirmed','In progress','Done'].forEach((n,i)=>tn.appendChild(el('span',i+1<=step?'on':'',n)));c.appendChild(tn);
-  if(info[2])c.appendChild(el('p','msg',info[2]));
+  if(o.bot&&o.status==='processing')c.appendChild(el('p','msg','Your bot is being deployed. This can take a few minutes, and this page updates by itself.'));
+  else if(o.bot&&o.status==='completed')c.appendChild(el('p','msg ok','Your bot is live ✅ Open WhatsApp to try it. Need help or want to change settings? Tap Get help.'));
+  else if(info[2])c.appendChild(el('p','msg',info[2]));
   if(o.status==='payment_failed'&&o.message)c.appendChild(el('p','msg err',o.message));
   if(['processing','partial'].includes(o.status)&&o.remains!=null&&o.quantity>0){
     const pct=Math.max(0,Math.min(100,Math.round((o.quantity-o.remains)/o.quantity*100)));
@@ -65,10 +67,12 @@ function render(o){
   }
   const dl=el('dl','kv');dl.style.marginTop='14px';
   const rows=[['Service',o.service]];
-  if(!(o.items&&o.items.length))rows.push(['Quantity',Number(o.quantity).toLocaleString()]);
+  if(o.bot){rows.push(['App name',o.bot.app_name],['Plan',o.bot.days+' days']);if(o.bot.template)rows.push(['Bot',o.bot.template]);
+    if(o.bot.status)rows.push(['Bot status',o.bot.status]);if(o.bot.expires_at)rows.push(['Expires',new Date(o.bot.expires_at).toLocaleDateString()])}
+  else if(!(o.items&&o.items.length))rows.push(['Quantity',Number(o.quantity).toLocaleString()]);
   rows.push(['Amount','KES '+Number(o.amount).toLocaleString()]);
   if(o.discount>0)rows.push(['Promo',(o.coupon||'Discount')+' (−KES '+Number(o.discount).toLocaleString()+')']);
-  rows.push(['Link',o.link],['M-Pesa',o.phone],['Receipt',o.receipt||'—'],['Placed',new Date(o.created_at).toLocaleString()]);
+  if(!o.bot)rows.push(['Link',o.link]);rows.push(['M-Pesa',o.phone],['Receipt',o.receipt||'—'],['Placed',new Date(o.created_at).toLocaleString()]);
   rows.forEach(([k,v])=>{dl.appendChild(el('dt',null,k));dl.appendChild(el('dd',null,v))});
   c.appendChild(dl);
   if(o.items&&o.items.length){

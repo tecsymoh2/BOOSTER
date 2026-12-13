@@ -43,6 +43,7 @@ CFGP.then(d=>{
   const bn=$('#banner');
   if(bn){if(d.maintenance){bn.textContent='The store is temporarily closed. You can browse but cannot order right now.';bn.style.display='block'}
     else if(d.announcement){bn.textContent=d.announcement;bn.style.display='block'}}
+  if(d.pro)document.querySelectorAll('[data-pro]').forEach(a=>a.style.display='');
   if(d.channel)document.querySelectorAll('[data-channel]').forEach(a=>{a.href=d.channel;a.style.display=''});
 });
 $('#fab').onclick=()=>$('#supportModal').classList.add('open');

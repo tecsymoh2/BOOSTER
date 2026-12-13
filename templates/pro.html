@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}WhatsApp bot hosting: deploy with M-Pesa | {{ site }}{% endblock %}
+{% block desc %}Deploy your WhatsApp bot in minutes. Choose a plan, add your session ID and pay with M-Pesa. No sign-up.{% endblock %}
+{% block head %}<link rel="canonical" href="{{ canonical }}">{% endblock %}
+{% block body %}
+{% include "_nav.html" %}
+<header class="hero sm"><div class="wrap">
+  <span class="pill">🤖 Bot hosting</span>
+  <h1>Deploy your <em>WhatsApp bot</em></h1>
+  <p>Pick a bot and a plan, add your session ID and pay with M-Pesa. We deploy it for you automatically.</p>
+</div></header>
+<main class="wrap" style="max-width:660px;padding-top:26px;padding-bottom:30px">
+  <div id="loading" class="center"><div class="spin"></div><div class="mute">Loading plans…</div></div>
+  <div id="off" class="card center" style="display:none"><div class="big">🛠️</div><h3>Bot hosting isn't available right now</h3><p class="mute">Please check back soon, or contact support.</p></div>
+
+  <div id="form" style="display:none">
+    <div class="card" id="tplCard"><strong>1. Choose your bot</strong><div id="tpls" class="tplgrid"></div></div>
+    <div class="card" style="margin-top:14px"><strong>2. Choose a plan</strong><div id="tiers" class="tiers"></div></div>
+    <div class="card" style="margin-top:14px"><strong>3. Your bot details</strong>
+      <label for="app">App name</label>
+      <input id="app" maxlength="40" placeholder="e.g. john-bot" autocapitalize="none" autocomplete="off" spellcheck="false">
+      <div class="msg mute" id="appMsg">3 to 40 characters: lowercase letters, numbers and hyphens.</div>
+      <label for="sess">Session ID</label>
+      <textarea id="sess" rows="3" placeholder="Paste your session ID" autocapitalize="none" spellcheck="false"></textarea>
+      <div class="msg mute">🔒 Used once to deploy your bot, then deleted from our records. Never share it with anyone else.</div>
+    </div>
+    <div class="card" style="margin-top:14px"><strong>4. Pay with M-Pesa</strong>
+      <div style="margin-top:10px"><button type="button" class="chip" id="promoToggle">🏷️ Have a promo code?</button></div>
+      <div id="promoBox" style="display:none;margin-top:8px"><div style="display:flex;gap:8px"><input id="oCode" maxlength="20" placeholder="Enter code" style="text-transform:uppercase"><button type="button" class="btn ghost sm" id="oApply">Apply</button></div><div class="msg" id="oCodeMsg"></div></div>
+      <div class="msg ok" id="oDisc" style="display:none;text-align:right;margin:10px 0 -8px"></div>
+      <div class="total"><span>Total</span><span id="oTotal">KES 0</span></div>
+      <label for="phone" style="margin-top:0">M-Pesa number</label>
+      <input id="phone" type="tel" inputmode="tel" placeholder="07XX XXX XXX" autocomplete="tel">
+      <label class="check"><input type="checkbox" id="acc"><span>I accept the <a href="/terms" target="_blank">Terms</a> and <a href="/privacy" target="_blank">Privacy Policy</a>, and I agree to pay via M-Pesa.</span></label>
+      <div class="msg err" id="err"></div>
+      <button class="btn block" id="pay">Pay with M-Pesa</button>
+    </div>
+  </div>
+
+  <div id="wait" class="card center" style="display:none"><div class="spin"></div><h3>Check your phone</h3>
+    <p class="mute">Enter your M-Pesa PIN on the prompt to pay <strong id="wAmt"></strong>.<br>Order ID: <strong id="wId"></strong></p></div>
+  <div id="fail" class="card center" style="display:none"><div class="big">❌</div><h3>Payment not completed</h3><p class="mute" id="fMsg"></p><button class="btn block" id="retry">Try again</button></div>
+</main>
+{% include "_footer.html" %}
+{% endblock %}
+{% block scripts %}
+<script>
+const kes=n=>'KES '+Number(n).toLocaleString('en-KE',{maximumFractionDigits:2});
+async function j(u,o){const r=await fetch(u,o);const d=await r.json().catch(()=>({}));return{ok:r.ok,d}}
+function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+const POST=b=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+let TPL=[],TIERS=[],tpl='',tier=null,applied='',nameOk=false,nt=null,qt=null,timer=null;
+function show(id){['loading','off','form','wait','fail'].forEach(x=>$('#'+x).style.display=x===id?'block':'none')}
+j('/api/pro/catalog').then(({d})=>{
+  if(!d.enabled)return show('off');
+  TPL=d.templates||[];TIERS=d.tiers||[];
+  if(!TPL.length)$('#tplCard').style.display='none';
+  TPL.forEach((t,i)=>{const c=el('button','tplc');c.type='button';c.appendChild(el('b',null,t.name));if(t.description)c.appendChild(el('small',null,t.description));
+    c.onclick=()=>{tpl=t.id;document.querySelectorAll('.tplc').forEach(x=>x.classList.toggle('on',x===c))};$('#tpls').appendChild(c);if(i===0)c.click()});
+  TIERS.forEach((t,i)=>{const c=el('button','tierc');c.type='button';c.appendChild(el('b',null,t.label));c.appendChild(el('span',null,kes(t.price)));
+    c.onclick=()=>{tier=t;document.querySelectorAll('.tierc').forEach(x=>x.classList.toggle('on',x===c));total()};$('#tiers').appendChild(c);if(i===0)c.click()});
+  show('form');
+});
+const NAME=/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
+$('#app').oninput=()=>{
+  const v=$('#app').value.trim().toLowerCase(),m=$('#appMsg');nameOk=false;clearTimeout(nt);
+  if(!v){m.className='msg mute';m.textContent='3 to 40 characters: lowercase letters, numbers and hyphens.';return}
+  if(!NAME.test(v)){m.className='msg err';m.textContent='Use 3 to 40 lowercase letters, numbers or hyphens (not at the start or end).';return}
+  m.className='msg mute';m.textContent='Checking…';
+  nt=setTimeout(async()=>{const {d}=await j('/api/pro/check?name='+encodeURIComponent(v));
+    if(d.available){nameOk=true;m.className='msg ok';m.textContent='✓ '+v+' is available'}else{m.className='msg err';m.textContent='That name is taken. Try another.'}},400);
+};
+function total(){
+  $('#oTotal').textContent=tier?kes(tier.price):'KES 0';
+  if(applied){clearTimeout(qt);qt=setTimeout(()=>requote(false),350)}else $('#oDisc').style.display='none';
+}
+async function requote(fromApply){
+  const {ok,d}=await j('/api/quote',POST({pro_days:tier.days,code:applied,phone:$('#phone').value.trim()}));const m=$('#oCodeMsg');
+  if(!ok){m.className='msg err';m.textContent=d.error||'Could not apply code.';if(fromApply)applied='';$('#oDisc').style.display='none';$('#oTotal').textContent=kes(tier.price);return}
+  $('#oTotal').textContent=kes(d.total);
+  if(d.discount>0){$('#oDisc').textContent='Promo '+d.coupon+': −'+kes(d.discount);$('#oDisc').style.display='block';m.className='msg ok';m.textContent='Code applied ✓'}
+  else{m.className='msg mute';m.textContent='Code accepted, but gives no discount on this order.'}
+}
+$('#promoToggle').onclick=()=>{const b=$('#promoBox');b.style.display=b.style.display==='none'?'block':'none'};
+$('#oApply').onclick=()=>{const c=$('#oCode').value.trim().toUpperCase();if(!c){$('#oCodeMsg').className='msg err';$('#oCodeMsg').textContent='Enter a code first.';return}applied=c;requote(true)};
+$('#pay').onclick=async()=>{
+  const e=$('#err');e.textContent='';
+  const app=$('#app').value.trim().toLowerCase(),sess=$('#sess').value.trim(),phone=$('#phone').value.trim();
+  if(!tier)return e.textContent='Choose a plan.';
+  if(!NAME.test(app))return e.textContent='Enter a valid app name.';
+  if(!/^\S{8,}$/.test(sess))return e.textContent='Paste your full session ID (it has no spaces).';
+  if(!/^(?:\+?254|0)[17]\d{8}$/.test(phone.replace(/[\s-]/g,'')))return e.textContent='Enter a valid M-Pesa number, e.g. 0712345678.';
+  if(!$('#acc').checked)return e.textContent='Please accept the Terms and Privacy Policy.';
+  $('#pay').disabled=true;$('#pay').textContent='Sending prompt…';
+  const {ok,d}=await j('/api/checkout',POST({pro_days:tier.days,template_id:tpl,app_name:app,session_id:sess,phone,accepted:true,code:applied}));
+  $('#pay').disabled=false;$('#pay').textContent='Pay with M-Pesa';
+  if(!ok)return e.textContent=d.error||'Something went wrong. Please try again.';
+  try{const a=JSON.parse(localStorage.getItem('recent')||'[]').filter(x=>x.id!==d.public_id);a.unshift({id:d.public_id,name:'Bot '+app,t:Date.now()});localStorage.setItem('recent',JSON.stringify(a.slice(0,10)))}catch(x){}
+  $('#wAmt').textContent=kes(d.amount);$('#wId').textContent=d.public_id;show('wait');poll(d.public_id,0);
+};
+async function poll(id,n){
+  const {ok,d}=await j('/api/order/'+id),o=d.order;
+  if(ok&&o){
+    if(o.status==='awaiting_payment'){if(n<60){timer=setTimeout(()=>poll(id,n+1),3000);return}location.href='/track/'+id;return}
+    if(o.status==='payment_failed'){$('#fMsg').textContent=(o.message||'The payment was cancelled or failed.')+' Your session ID was not used.';show('fail');return}
+    location.href='/track/'+id;return;
+  }
+  if(n<60)timer=setTimeout(()=>poll(id,n+1),3000);else location.href='/track/'+id;
+}
+$('#retry').onclick=()=>show('form');
+</script>
+{% endblock %}

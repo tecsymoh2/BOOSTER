@@ -100,3 +100,8 @@ footer a{color:var(--mute);margin-right:16px}
 .plinks{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px;color:var(--mute);padding:6px 0 18px}.plinks a{color:var(--mute)}.plinks a:hover{color:var(--accent)}
 .plat:hover{text-decoration:none}
 .tag{white-space:nowrap}
+.tplgrid{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));margin-top:10px}
+.tplc,.tierc{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:12px 14px;text-align:left;cursor:pointer;color:var(--text);font:inherit;display:flex;flex-direction:column;gap:3px;transition:.15s}
+.tplc small{color:var(--mute);font-size:12.5px}.tplc.on,.tierc.on{border-color:var(--brand);background:color-mix(in srgb,var(--brand) 10%,var(--card))}
+.tiers{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));margin-top:10px}.tierc span{color:var(--accent);font-weight:800}
+.nav-links a,.nav-links button{white-space:nowrap}@media(max-width:420px){.nav-links a,.nav-links button{padding:8px 7px;font-size:13px}}
