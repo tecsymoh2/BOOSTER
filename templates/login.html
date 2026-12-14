@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% block title %}Sign in or create an account | {{ site }}{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block body %}
+{% include "_nav.html" %}
+<main class="wrap section" style="max-width:440px;padding-top:30px">
+<div class="card">
+  <div class="seg" id="tabs"><button type="button" class="on" data-v="signin">Sign in</button><button type="button" data-v="signup">Create account</button></div>
+
+  <form class="view" id="v-signin">
+    <label for="si-id">Email or username</label>
+    <input id="si-id" autocomplete="username" autocapitalize="none" spellcheck="false">
+    <label for="si-pw">Password</label>
+    <div class="pw"><input id="si-pw" type="password" autocomplete="current-password"><button type="button" class="eye" data-for="si-pw" aria-label="Show password">👁</button></div>
+    <div style="text-align:right;margin-top:8px"><a href="#" id="toForgot" style="font-size:14px">Forgot password?</a></div>
+    <div class="msg err" id="si-err"></div>
+    <button class="btn block" id="si-btn" style="margin-top:12px">Sign in</button>
+  </form>
+
+  <form class="view" id="v-signup" style="display:none">
+    <label for="su-email">Email</label>
+    <input id="su-email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false">
+    <label for="su-user">Username</label>
+    <input id="su-user" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="3 to 20 letters, numbers or _">
+    <label for="su-pw">Password</label>
+    <div class="pw"><input id="su-pw" type="password" autocomplete="new-password" maxlength="128"><button type="button" class="eye" data-for="su-pw" aria-label="Show password">👁</button></div>
+    <div class="msg mute">At least 8 characters.</div>
+    <label class="check"><input type="checkbox" id="su-acc"><span>I accept the <a href="/terms" target="_blank">Terms</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.</span></label>
+    <div class="msg err" id="su-err"></div>
+    <button class="btn block" id="su-btn">Create account</button>
+  </form>
+
+  <form class="view" id="v-verify" style="display:none">
+    <h3 style="margin:0 0 6px">Check your email</h3>
+    <p class="mute" style="margin:0">We sent a 6-digit code to <strong id="vf-mail"></strong>. Enter it to verify your account.</p>
+    <label for="vf-code">Verification code</label>
+    <input id="vf-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="123456" style="letter-spacing:4px;font-size:20px;text-align:center">
+    <div class="msg err" id="vf-err"></div><div class="msg ok" id="vf-ok"></div>
+    <button class="btn block" id="vf-btn" style="margin-top:12px">Verify</button>
+    <div class="acts"><button type="button" class="btn ghost sm" id="vf-resend">Resend code</button><button type="button" class="btn ghost sm" data-go="signin">Back</button></div>
+  </form>
+
+  <form class="view" id="v-forgot" style="display:none">
+    <h3 style="margin:0 0 6px">Reset your password</h3>
+    <p class="mute" style="margin:0">Enter your email and we will send you a code.</p>
+    <label for="fp-email">Email</label>
+    <input id="fp-email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false">
+    <div class="msg err" id="fp-err"></div>
+    <button class="btn block" id="fp-btn" style="margin-top:12px">Send code</button>
+    <div class="acts"><button type="button" class="btn ghost sm" data-go="signin">Back to sign in</button></div>
+  </form>
+
+  <form class="view" id="v-reset" style="display:none">
+    <h3 style="margin:0 0 6px">Choose a new password</h3>
+    <p class="mute" style="margin:0">If <strong id="rs-mail"></strong> has an account, a code is on its way.</p>
+    <label for="rs-code">Code from your email</label>
+    <input id="rs-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="123456" style="letter-spacing:4px;font-size:20px;text-align:center">
+    <label for="rs-pw">New password</label>
+    <div class="pw"><input id="rs-pw" type="password" autocomplete="new-password" maxlength="128"><button type="button" class="eye" data-for="rs-pw" aria-label="Show password">👁</button></div>
+    <div class="msg err" id="rs-err"></div>
+    <button class="btn block" id="rs-btn" style="margin-top:12px">Update password</button>
+    <div class="acts"><button type="button" class="btn ghost sm" data-go="forgot">Resend code</button></div>
+  </form>
+
+  <div class="view center" id="v-magic" style="display:none">
+    <div class="big">✉️</div><h3>Check your email</h3>
+    <p class="mute">It has been a while, so for your safety we sent a sign-in link to <strong id="mg-mail"></strong>. Tap it to finish signing in. It works once and expires in 15 minutes.</p>
+    <button type="button" class="btn ghost block" data-go="signin">Back to sign in</button>
+  </div>
+
+  <form class="view" id="v-code" style="display:none">
+    <h3 style="margin:0 0 6px">One more step</h3>
+    <p class="mute" style="margin:0">It has been a while, so we sent a 6-digit code to <strong id="cd-mail"></strong> to confirm it is you.</p>
+    <label for="cd-code">Code</label>
+    <input id="cd-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="123456" style="letter-spacing:4px;font-size:20px;text-align:center">
+    <div class="msg err" id="cd-err"></div>
+    <button class="btn block" id="cd-btn" style="margin-top:12px">Continue</button>
+    <div class="acts"><button type="button" class="btn ghost sm" data-go="signin">Back</button></div>
+  </form>
+</div>
+</main>
+{% include "_footer.html" %}
+{% endblock %}
+{% block scripts %}
+<script>
+const NEXT=(()=>{const n=new URLSearchParams(location.search).get('next')||'/account';return /^\/(?!\/)/.test(n)?n:'/account'})();
+async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'fetch'},body:JSON.stringify(b)});return{ok:r.ok,d:await r.json().catch(()=>({}))}}
+const views=['signin','signup','verify','forgot','reset','magic','code'];
+function go(v){views.forEach(x=>$('#v-'+x).style.display=x===v?'block':'none');
+  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
+  $('#tabs').style.display=(v==='signin'||v==='signup')?'flex':'none';
+  try{history.replaceState(null,'','#'+v)}catch(e){}
+  const f=document.querySelector('#v-'+v+' input');if(f)setTimeout(()=>f.focus(),50)}
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>go(b.dataset.v));
+document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));
+$('#toForgot').onclick=e=>{e.preventDefault();$('#fp-email').value=$('#si-id').value.includes('@')?$('#si-id').value:'';go('forgot')};
+document.querySelectorAll('.eye').forEach(b=>b.onclick=()=>{const i=$('#'+b.dataset.for),show=i.type==='password';i.type=show?'text':'password';b.textContent=show?'🙈':'👁';b.setAttribute('aria-label',show?'Hide password':'Show password')});
+function busy(btn,on,txt){btn.disabled=on;if(on){btn.dataset.t=btn.textContent;btn.textContent=txt||'Please wait…'}else btn.textContent=btn.dataset.t||btn.textContent}
+let curEmail='',pending='';
+function done(){location.href=NEXT}
+
+$('#v-signin').onsubmit=async e=>{e.preventDefault();const err=$('#si-err');err.textContent='';
+  const id=$('#si-id').value.trim(),pw=$('#si-pw').value;if(!id||!pw)return err.textContent='Enter your email or username and password.';
+  busy($('#si-btn'),true,'Signing in…');const {ok,d}=await post('/api/auth/login',{identifier:id,password:pw});busy($('#si-btn'),false);
+  if(!ok)return err.textContent=d.error||'Something went wrong.';
+  if(d.need==='verify'){curEmail=d.email;$('#vf-mail').textContent=d.email;$('#vf-err').textContent='';$('#vf-ok').textContent='Please verify your email first. We sent you a new code.';return go('verify')}
+  if(d.need==='magic'){$('#mg-mail').textContent=d.hint;return go('magic')}
+  if(d.need==='code'){curEmail=d.email;pending=d.pending;$('#cd-mail').textContent=d.hint;return go('code')}
+  done()};
+
+$('#v-signup').onsubmit=async e=>{e.preventDefault();const err=$('#su-err');err.textContent='';
+  const email=$('#su-email').value.trim(),u=$('#su-user').value.trim(),pw=$('#su-pw').value;
+  if(!email||!u||!pw)return err.textContent='Please fill in every field.';
+  if(pw.length<8)return err.textContent='Password must be at least 8 characters.';
+  if(!$('#su-acc').checked)return err.textContent='Please accept the Terms and Privacy Policy.';
+  busy($('#su-btn'),true,'Creating…');const {ok,d}=await post('/api/auth/signup',{email,username:u,password:pw,accepted:true});busy($('#su-btn'),false);
+  if(!ok)return err.textContent=d.error||'Something went wrong.';
+  curEmail=d.email;$('#vf-mail').textContent=d.email;$('#vf-err').textContent='';$('#vf-ok').textContent='';go('verify')};
+
+$('#v-verify').onsubmit=async e=>{e.preventDefault();const err=$('#vf-err');err.textContent='';$('#vf-ok').textContent='';
+  const code=$('#vf-code').value.trim();if(code.length<4)return err.textContent='Enter the code from your email.';
+  busy($('#vf-btn'),true,'Verifying…');const {ok,d}=await post('/api/auth/verify',{email:curEmail,code});busy($('#vf-btn'),false);
+  if(!ok)return err.textContent=d.error||'That code did not work.';
+  if(d.user)return done();go('signin');$('#si-err').textContent='';$('#si-id').value=curEmail};
+let cool=0;
+$('#vf-resend').onclick=async()=>{if(cool>Date.now())return;cool=Date.now()+30000;await post('/api/auth/resend',{email:curEmail});$('#vf-err').textContent='';$('#vf-ok').textContent='A new code is on its way.'};
+
+$('#v-forgot').onsubmit=async e=>{e.preventDefault();const err=$('#fp-err');err.textContent='';
+  const email=$('#fp-email').value.trim();if(!email.includes('@'))return err.textContent='Enter your email address.';
+  busy($('#fp-btn'),true,'Sending…');await post('/api/auth/forgot',{email});busy($('#fp-btn'),false);
+  curEmail=email.toLowerCase();$('#rs-mail').textContent=curEmail;$('#rs-err').textContent='';go('reset')};
+$('#v-reset').onsubmit=async e=>{e.preventDefault();const err=$('#rs-err');err.textContent='';
+  const code=$('#rs-code').value.trim(),pw=$('#rs-pw').value;if(code.length<4)return err.textContent='Enter the code from your email.';
+  if(pw.length<8)return err.textContent='Password must be at least 8 characters.';
+  busy($('#rs-btn'),true,'Updating…');const {ok,d}=await post('/api/auth/reset',{email:curEmail,code,password:pw});busy($('#rs-btn'),false);
+  if(!ok)return err.textContent=d.error||'That did not work.';
+  go('signin');$('#si-id').value=curEmail;$('#si-pw').value='';$('#si-err').style.color='var(--accent)';$('#si-err').textContent='Password updated. Please sign in.'};
+
+$('#v-code').onsubmit=async e=>{e.preventDefault();const err=$('#cd-err');err.textContent='';
+  const code=$('#cd-code').value.trim();if(code.length<4)return err.textContent='Enter the code from your email.';
+  busy($('#cd-btn'),true,'Checking…');const {ok,d}=await post('/api/auth/login-code',{email:curEmail,code,pending});busy($('#cd-btn'),false);
+  if(!ok)return err.textContent=d.error||'That code did not work.';done()};
+
+const h=location.hash.slice(1);go(views.includes(h)&&['signin','signup','forgot'].includes(h)?h:'signin');
+MEP.then(m=>{if(m&&m.user)done()});
+</script>
+{% endblock %}

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}My account | {{ site }}{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block body %}
+{% include "_nav.html" %}
+<main class="wrap section" style="max-width:640px;padding-top:30px">
+  <div id="loading" class="center"><div class="spin"></div></div>
+  <div id="acct" style="display:none">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div><h2 style="margin:0" id="aName"></h2><div class="mute" id="aMail"></div></div>
+        <button class="btn ghost sm" id="out">Sign out</button>
+      </div>
+      <div class="acts"><a class="btn sm" href="/#services">Order now</a><a class="btn ghost sm" href="/pro">⚡ PRO</a><a class="btn ghost sm" href="/login#forgot" id="chg">Change password</a></div>
+    </div>
+    <h3 style="margin:22px 0 8px">My orders</h3>
+    <div id="orders" class="list"></div>
+    <p class="mute" style="font-size:13px;margin-top:14px">Orders you place while signed in appear here. Orders you placed before creating your account are not linked, but you can always find them with their Order ID on the Track page.</p>
+  </div>
+</main>
+{% include "_footer.html" %}
+{% endblock %}
+{% block scripts %}
+<script>
+function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+MEP.then(async m=>{
+  if(!m||!m.user){location.href='/login?next=/account';return}
+  $('#aName').textContent='👤 '+m.user.username;$('#aMail').textContent=m.user.email;
+  $('#loading').style.display='none';$('#acct').style.display='block';
+  const r=await fetch('/api/account/orders');const d=await r.json().catch(()=>({}));const box=$('#orders');
+  if(!(d.orders||[]).length){box.appendChild(el('div','card mute','No orders yet. Your next order will show up here.'));return}
+  d.orders.forEach(o=>{const a=el('a','card');a.href='/track/'+o.public_id;a.style.cssText='display:flex;justify-content:space-between;gap:10px;align-items:center;color:var(--text)';
+    const l=el('div');l.appendChild(el('strong',null,o.service_name||'Order'));l.appendChild(el('div','mute',o.public_id+' · '+new Date(o.created_at).toLocaleDateString()+' · KES '+Number(o.amount).toLocaleString()));
+    a.appendChild(l);a.appendChild(el('span','badge b-'+o.status,o.status.replace(/_/g,' ')));box.appendChild(a)});
+});
+$('#out').onclick=async()=>{await fetch('/api/auth/logout',{method:'POST',headers:{'X-Requested-With':'fetch'}});location.href='/'};
+</script>
+{% endblock %}

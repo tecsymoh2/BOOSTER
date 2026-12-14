@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Confirm sign-in | {{ site }}{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block body %}
+{% include "_nav.html" %}
+<main class="wrap section" style="max-width:440px;padding-top:40px"><div class="card center">
+  <div class="big">🔐</div><h3>Finish signing in</h3>
+  <p class="mute" id="msg">Tap the button to sign in to your account on this device.</p>
+  <button class="btn block" id="go">Continue to my account</button>
+  <a class="btn ghost block" id="back" href="/login" style="display:none;margin-top:10px">Back to sign in</a>
+</div></main>
+{% include "_footer.html" %}
+{% endblock %}
+{% block scripts %}
+<script>
+const tok=new URLSearchParams(location.search).get('token')||'';
+if(!tok){$('#msg').textContent='This link is missing its token. Please sign in again.';$('#go').style.display='none';$('#back').style.display='block'}
+$('#go').onclick=async()=>{
+  $('#go').disabled=true;$('#go').textContent='Signing in…';
+  const r=await fetch('/api/auth/magic',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'fetch'},body:JSON.stringify({token:tok})});
+  const d=await r.json().catch(()=>({}));
+  if(r.ok&&d.ok){location.href='/account';return}
+  $('#msg').textContent=d.error||'Could not sign you in.';$('#go').style.display='none';$('#back').style.display='block';
+};
+</script>
+{% endblock %}
