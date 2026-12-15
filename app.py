@@ -10,7 +10,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from flask import Flask, Response, jsonify, make_response, render_template, request  # noqa: E402
+from flask import Flask, Response, g, jsonify, make_response, render_template, request  # noqa: E402
 from werkzeug.exceptions import HTTPException  # noqa: E402
 
 import core as c  # noqa: E402
@@ -248,7 +248,8 @@ def checkout():
                 "public_id": c.new_public_id(), "service_id": q["service_id"],
                 "service_name": q["name"] + (" \u00b7 " + (meta.get("app_name") or meta.get("username") or "") if meta and (meta.get("app_name") or meta.get("username")) else ""),
                 "link": link, "quantity": q["quantity"], "amount": amount, "phone": phone, "ip": ip,
-                "coupon": q["coupon"], "discount": q["discount"], "items": q["items"], "meta": meta})[0]
+                "coupon": q["coupon"], "discount": q["discount"], "items": q["items"], "meta": meta,
+                "user_id": (current_user(False) or {}).get("user_id")})[0]
             break
         except RuntimeError as e:
             if "23505" not in str(e):
@@ -848,6 +849,325 @@ def admin_bundles_post():
     else:
         c.db("POST", "bundles", body=row)
     return jsonify({"ok": True})
+
+
+# ------------------------------------------------------------------ user accounts (Neon Auth)
+_rl = {}
+
+
+def rate(key, n, secs):
+    t = time.time()
+    hits = [x for x in _rl.get(key, []) if t - x < secs] + [t]
+    _rl[key] = hits
+    return len(hits) > n
+
+
+EMAIL_RE = re.compile(r"[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}")
+USER_RE = re.compile(r"[A-Za-z0-9_]{3,20}")
+
+
+def auth_origin():
+    return c.env("AUTH_ORIGIN") or site_base()
+
+
+def secure_cookie():
+    return request.is_secure or request.headers.get("X-Forwarded-Proto", "") == "https"
+
+
+def with_session(resp, uid):
+    resp.set_cookie("uid", c.sign_token("session", uid, 30 * 86400), max_age=30 * 86400, httponly=True,
+                    secure=secure_cookie(), samesite="Lax")
+    return resp
+
+
+def current_user(touch=True):
+    """The signed-in customer, or None. A session that has been idle too long counts as signed out."""
+    if "_user" in g.__dict__:
+        return g._user
+    user = None
+    uid = c.read_token("session", request.cookies.get("uid", ""))
+    if uid:
+        p = c.profile_by("user_id", uid)
+        ls = c._parse_dt(p["last_seen"]) if p else None
+        if p and p["verified"] and ls:
+            import datetime as dt
+            age = (dt.datetime.now(dt.timezone.utc) - ls).total_seconds()
+            if age <= c.MAGIC_AFTER_HOURS * 3600:
+                user = p
+                if touch and age > 300:
+                    c.touch_profile(uid)
+    g._user = user
+    return user
+
+
+def a_guard():
+    if request.headers.get("X-Requested-With") != "fetch":
+        return err("Bad request")
+    return None
+
+
+def body_email(b):
+    e = str(b.get("email", "")).strip().lower()
+    return e if len(e) <= 254 and EMAIL_RE.fullmatch(e) else ""
+
+
+def finish_login(uid, email, name_hint=""):
+    """After the password was accepted by Neon Auth: make sure we have a profile, then decide session vs extra step."""
+    prof = c.profile_by("email", email)
+    if not prof:
+        prof = c.new_profile(uid, email, c.clean_username(name_hint or email.split("@")[0],
+                                                          lambda n: bool(c.profile_by("username_lc", n.lower()))), True)
+    elif prof["user_id"] != uid or not prof["verified"]:
+        c.db("PATCH", "profiles", {"email": f"eq.{email}"}, {"user_id": uid, "verified": True})
+        prof = c.profile_by("email", email)
+    return prof
+
+
+@app.post("/api/auth/signup")
+def auth_signup():
+    g1 = a_guard()
+    if g1:
+        return g1
+    if rate("su:" + client_ip(), 8, 3600):
+        return err("Too many sign-ups from your network. Please try again later.", 429)
+    b = request.get_json(silent=True) or {}
+    email, username, pw = body_email(b), str(b.get("username", "")).strip(), str(b.get("password", ""))
+    if not email:
+        return err("Enter a valid email address.")
+    if not USER_RE.fullmatch(username) or username.lower() in c.RESERVED_NAMES:
+        return err("Username must be 3 to 20 letters, numbers or underscores.")
+    if not 8 <= len(pw) <= 128:
+        return err("Password must be at least 8 characters.")
+    if not b.get("accepted"):
+        return err("Please accept the Terms and Privacy Policy.")
+    existing = c.profile_by("email", email)
+    if existing and existing["verified"]:
+        return err("An account with this email already exists. Try signing in.")
+    holder = c.profile_by("username_lc", username.lower())
+    if holder and holder["email"] != email:
+        made = c._parse_dt(holder["created_at"])
+        import datetime as dt
+        if not holder["verified"] and made and (dt.datetime.now(dt.timezone.utc) - made).days >= 1:
+            c.db("DELETE", "profiles", {"user_id": f"eq.{holder['user_id']}"})     # abandoned sign-up: free the name
+        else:
+            return err("That username is taken. Try another.")
+    d, code, _ = c.neon_auth("/sign-up/email", {"email": email, "password": pw, "name": username}, auth_origin())
+    if code != 200:
+        if str(d.get("code") or "").upper() == "USER_ALREADY_EXISTS" or code == 422:
+            c.neon_auth("/email-otp/send-verification-otp", {"email": email, "type": "email-verification"}, auth_origin())
+        else:
+            return err(c.auth_error(d, code), 502 if code >= 500 or code == 0 else 400)
+    try:
+        if existing:
+            c.db("PATCH", "profiles", {"email": f"eq.{email}"}, {"username": username, "username_lc": username.lower()})
+        else:
+            c.new_profile("pending:" + email, email, username)
+    except RuntimeError as e:
+        if "23505" in str(e):
+            return err("That username is taken. Try another.")
+        raise
+    return jsonify({"ok": True, "next": "verify", "email": email})
+
+
+@app.post("/api/auth/resend")
+def auth_resend():
+    g1 = a_guard()
+    if g1:
+        return g1
+    email = body_email(request.get_json(silent=True) or {})
+    if email and not rate("rs:" + email, 5, 3600) and not rate("rsi:" + client_ip(), 20, 3600):
+        c.neon_auth("/email-otp/send-verification-otp", {"email": email, "type": "email-verification"}, auth_origin())
+    return jsonify({"ok": True})
+
+
+@app.post("/api/auth/verify")
+def auth_verify():
+    g1 = a_guard()
+    if g1:
+        return g1
+    b = request.get_json(silent=True) or {}
+    email, code = body_email(b), re.sub(r"\D", "", str(b.get("code", "")))[:8]
+    if not email or len(code) < 4:
+        return err("Enter the code from your email.")
+    if rate("vf:" + email, 10, 600):
+        return err("Too many tries. Please request a new code.", 429)
+    d, st, _ = c.neon_auth("/email-otp/verify-email", {"email": email, "otp": code}, auth_origin())
+    if st != 200:
+        return err(c.auth_error(d, st), 400 if 0 < st < 500 else 502)
+    nu = c.neon_user(email) or {}
+    uid = nu.get("id") or (d.get("user") or {}).get("id")
+    if not uid:
+        return err("Your email is verified. Please sign in.", 502)
+    prof = c.profile_by("email", email)
+    if prof:
+        c.db("PATCH", "profiles", {"email": f"eq.{email}"}, {"user_id": uid, "verified": True, "last_seen": c.now()})
+    else:
+        c.new_profile(uid, email, c.clean_username(nu.get("name") or email.split("@")[0],
+                                                   lambda n: bool(c.profile_by("username_lc", n.lower()))), True)
+    prof = c.profile_by("email", email)
+    return with_session(make_response(jsonify({"ok": True, "user": {"username": prof["username"]}})), uid)
+
+
+@app.post("/api/auth/login")
+def auth_login():
+    g1 = a_guard()
+    if g1:
+        return g1
+    if rate("lg:" + client_ip(), 30, 600):
+        return err("Too many attempts. Please wait a few minutes.", 429)
+    b = request.get_json(silent=True) or {}
+    ident, pw = str(b.get("identifier", "")).strip(), str(b.get("password", ""))
+    if not ident or not pw:
+        return err("Enter your email or username and password.")
+    email = ident.lower() if "@" in ident else (c.profile_by("username_lc", ident.lower()) or {}).get("email", "")
+    if not email:
+        time.sleep(0.6)
+        return err("Wrong email/username or password.", 401)
+    if rate("le:" + email, 10, 600):
+        return err("Too many attempts for this account. Please wait a few minutes.", 429)
+    d, st, resp = c.neon_auth("/sign-in/email", {"email": email, "password": pw}, auth_origin())
+    if str(d.get("code") or "").upper() == "EMAIL_NOT_VERIFIED" or st == 403:
+        return jsonify({"ok": True, "need": "verify", "email": email})
+    user = d.get("user") if isinstance(d.get("user"), dict) else None
+    if st != 200 or not user or not user.get("id"):
+        if st in (0, 429) or st >= 500:
+            return err(c.auth_error(d, st), 502 if st != 429 else 429)
+        return err("Wrong email/username or password.", 401)
+    if resp is not None:
+        c.neon_auth("/sign-out", {}, auth_origin(), cookies=resp.cookies)        # we keep our own session, tidy Neon's
+    uid = user["id"]
+    prof = finish_login(uid, email, user.get("name", ""))
+    import datetime as dt
+    ls = c._parse_dt(prof["last_seen"])
+    stale = not ls or (dt.datetime.now(dt.timezone.utc) - ls).total_seconds() > c.MAGIC_AFTER_HOURS * 3600
+    if not stale:
+        c.touch_profile(uid)
+        return with_session(make_response(jsonify({"ok": True, "user": {"username": prof["username"]}})), uid)
+    if c.smtp_ready():       # it has been a while: prove it is really you with a one-time link
+        try:
+            link = f"{site_base()}/account/magic?token={c.make_login_link(uid)}"
+            c.send_mail(email, f"Your {c.SITE_NAME} sign-in link",
+                        f"Hi {prof['username']},\n\nTap this link to finish signing in (valid for 15 minutes, works once):\n{link}\n\nIf this wasn't you, ignore this email and consider changing your password.",
+                        f'<p>Hi {prof["username"]},</p><p>Tap the button to finish signing in. The link works once and expires in 15 minutes.</p>'
+                        f'<p><a href="{link}" style="background:#12b76a;color:#04210f;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">Sign in</a></p>'
+                        f"<p style='color:#666'>If this wasn't you, ignore this email and consider changing your password.</p>")
+            return jsonify({"ok": True, "need": "magic", "hint": c.mask_email(email)})
+        except Exception:  # noqa: BLE001
+            app.logger.exception("magic link email failed")
+    c.neon_auth("/email-otp/send-verification-otp", {"email": email, "type": "sign-in"}, auth_origin())   # fallback: emailed code
+    return jsonify({"ok": True, "need": "code", "hint": c.mask_email(email), "email": email,
+                    "pending": c.sign_token("pending", {"uid": uid, "email": email}, 600)})
+
+
+@app.post("/api/auth/login-code")
+def auth_login_code():
+    g1 = a_guard()
+    if g1:
+        return g1
+    b = request.get_json(silent=True) or {}
+    pend, email = c.read_token("pending", str(b.get("pending", ""))), body_email(b)
+    code = re.sub(r"\D", "", str(b.get("code", "")))[:8]
+    if not pend or pend.get("email") != email:
+        return err("That sign-in expired. Please start again.", 401)
+    if rate("lc:" + email, 10, 600):
+        return err("Too many tries. Please sign in again.", 429)
+    d, st, resp = c.neon_auth("/sign-in/email-otp", {"email": email, "otp": code}, auth_origin())
+    if st != 200 or (d.get("user") or {}).get("id") != pend["uid"]:
+        return err(c.auth_error(d, st) if st else "Could not verify the code.", 400)
+    if resp is not None:
+        c.neon_auth("/sign-out", {}, auth_origin(), cookies=resp.cookies)
+    c.touch_profile(pend["uid"])
+    prof = c.profile_by("user_id", pend["uid"])
+    return with_session(make_response(jsonify({"ok": True, "user": {"username": prof["username"]}})), pend["uid"])
+
+
+@app.get("/account/magic")
+def magic_page():
+    return render_template("magic.html")
+
+
+@app.post("/api/auth/magic")
+def auth_magic():
+    g1 = a_guard()
+    if g1:
+        return g1
+    if rate("mg:" + client_ip(), 20, 600):
+        return err("Too many attempts. Please wait a few minutes.", 429)
+    uid = c.consume_login_link(str((request.get_json(silent=True) or {}).get("token", ""))[:100])
+    prof = c.profile_by("user_id", uid) if uid else None
+    if not prof:
+        return err("This link has expired or was already used. Please sign in again.", 400)
+    c.touch_profile(uid)
+    return with_session(make_response(jsonify({"ok": True, "user": {"username": prof["username"]}})), uid)
+
+
+@app.post("/api/auth/forgot")
+def auth_forgot():
+    g1 = a_guard()
+    if g1:
+        return g1
+    email = body_email(request.get_json(silent=True) or {})
+    if email and not rate("fp:" + email, 5, 3600) and not rate("fpi:" + client_ip(), 15, 3600):
+        c.neon_auth("/email-otp/send-verification-otp", {"email": email, "type": "forget-password"}, auth_origin())
+    return jsonify({"ok": True})          # same answer whether or not the account exists
+
+
+@app.post("/api/auth/reset")
+def auth_reset():
+    g1 = a_guard()
+    if g1:
+        return g1
+    b = request.get_json(silent=True) or {}
+    email, code, pw = body_email(b), re.sub(r"\D", "", str(b.get("code", "")))[:8], str(b.get("password", ""))
+    if not email or len(code) < 4:
+        return err("Enter the code from your email.")
+    if not 8 <= len(pw) <= 128:
+        return err("Password must be at least 8 characters.")
+    if rate("rp:" + email, 10, 600):
+        return err("Too many tries. Please request a new code.", 429)
+    d, st, _ = c.neon_auth("/email-otp/reset-password", {"email": email, "otp": code, "password": pw}, auth_origin())
+    if st != 200:
+        return err(c.auth_error(d, st), 400 if 0 < st < 500 else 502)
+    return jsonify({"ok": True})
+
+
+@app.post("/api/auth/logout")
+def auth_logout():
+    g1 = a_guard()
+    if g1:
+        return g1
+    r = make_response(jsonify({"ok": True}))
+    r.delete_cookie("uid")
+    return r
+
+
+@app.get("/api/auth/me")
+def auth_me():
+    u = current_user() if request.cookies.get("uid") else None
+    if not u:
+        return jsonify({"ok": True, "user": None})
+    last = c.db("GET", "orders", {"user_id": f"eq.{u['user_id']}", "select": "phone", "order": "created_at.desc", "limit": "1"})
+    return jsonify({"ok": True, "user": {"username": u["username"], "email": u["email"], "phone": last[0]["phone"] if last else ""}})
+
+
+@app.get("/api/account/orders")
+def account_orders():
+    u = current_user()
+    if not u:
+        return err("Please sign in.", 401)
+    rows = c.db("GET", "orders", {"user_id": f"eq.{u['user_id']}", "select": "public_id,service_name,amount,status,created_at",
+                                  "order": "created_at.desc", "limit": "50"})
+    return jsonify({"ok": True, "orders": rows})
+
+
+@app.get("/login")
+def login_page():
+    return render_template("login.html")
+
+
+@app.get("/account")
+def account_page():
+    return render_template("account.html")
 
 
 # ------------------------------------------------------------------ PRO: bot hosting

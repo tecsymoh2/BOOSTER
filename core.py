@@ -165,6 +165,28 @@ create table if not exists pro_services (
 );
 create index if not exists pro_services_pt_idx on pro_services(platform, type);
 alter table pro_services enable row level security;
+create table if not exists profiles (
+  user_id text primary key,
+  email text not null,
+  username text not null,
+  username_lc text not null,
+  verified boolean not null default false,
+  last_seen timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+create unique index if not exists profiles_username_idx on profiles(username_lc);
+create unique index if not exists profiles_email_idx on profiles(email);
+create table if not exists login_links (
+  token_hash text primary key,
+  user_id text not null,
+  expires_at timestamptz not null,
+  used boolean not null default false,
+  created_at timestamptz not null default now()
+);
+alter table orders add column if not exists user_id text;
+create index if not exists orders_user_idx on orders(user_id);
+alter table profiles enable row level security;
+alter table login_links enable row level security;
 alter table service_overrides enable row level security;
 alter table orders enable row level security;
 alter table settings enable row level security;
@@ -270,7 +292,7 @@ def db(method, table, params=None, body=None, prefer=None):
     """Small query helper: GET = select, POST = insert/upsert, PATCH = update. Always returns rows (list of dicts)."""
     params = params or {}
     t = _ident(table)
-    if t not in ("orders", "settings", "coupons", "bundles", "service_overrides", "pro_services"):
+    if t not in ("orders", "settings", "coupons", "bundles", "service_overrides", "pro_services", "profiles", "login_links"):
         raise RuntimeError("DB unknown table")
     if method == "GET":
         sel = params.get("select", "*")
@@ -1038,6 +1060,11 @@ def strip_session(o):
 
 def purge_old_sessions():
     try:
+        _run("DELETE FROM profiles WHERE verified = false AND created_at < now() - interval '2 days'")
+        _run("DELETE FROM login_links WHERE created_at < now() - interval '1 day'")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         _run("UPDATE orders SET meta = meta - 'session_id' - 'password' WHERE (meta->>'session_id' IS NOT NULL OR meta->>'password' IS NOT NULL) "
              "AND status IN ('payment_failed','awaiting_payment') AND created_at < now() - interval '1 day'")
     except Exception:  # noqa: BLE001
@@ -1347,3 +1374,154 @@ def retry_unfulfilled(limit=20):
         except Exception:  # noqa: BLE001
             skipped += 1
     return {"fixed": done, "skipped": skipped}
+
+
+# ---------------------------------------------------------------- user accounts (Neon Auth = Managed Better Auth)
+NEON_AUTH_URL = env("NEON_AUTH_BASE_URL", "https://ep-billowing-silence-bdx95mxp.neonauth.c-8.us-east-2.aws.neon.tech/neondb/auth").rstrip("/")
+MAGIC_AFTER_HOURS = _float("MAGIC_AFTER_HOURS", 6)
+RESERVED_NAMES = {"admin", "administrator", "root", "support", "staff", "moderator", "system", "owner", "help", "billing", "orbit"}
+
+
+def smtp_ready():
+    return bool(env("SMTP_HOST") and (env("SMTP_FROM") or env("SMTP_USER")))
+
+
+def send_mail(to, subject, text, html=None):
+    import smtplib
+    from email.message import EmailMessage
+    m = EmailMessage()
+    m["Subject"], m["To"] = subject, to
+    m["From"] = env("SMTP_FROM") or env("SMTP_USER")
+    m.set_content(text)
+    if html:
+        m.add_alternative(html, subtype="html")
+    port = int(env("SMTP_PORT", "587"))
+    if port == 465:
+        srv = smtplib.SMTP_SSL(env("SMTP_HOST"), port, timeout=20)
+    else:
+        srv = smtplib.SMTP(env("SMTP_HOST"), port, timeout=20)
+        srv.starttls()
+    with srv:
+        if env("SMTP_USER"):
+            srv.login(env("SMTP_USER"), env("SMTP_PASS"))
+        srv.send_message(m)
+
+
+def neon_auth(path, body=None, origin="", method="POST", cookies=None):
+    """Call the Neon Auth (Better Auth) API from the server. Returns (json, status, response)."""
+    headers = {"Content-Type": "application/json"}
+    if origin:
+        headers["Origin"] = origin
+    try:
+        r = requests.request(method, NEON_AUTH_URL + path, json=body, headers=headers, cookies=cookies, timeout=20)
+    except requests.RequestException:
+        return {"code": "NETWORK", "message": "Could not reach the sign-in service."}, 0, None
+    try:
+        d = r.json()
+    except ValueError:
+        d = {}
+    return (d if isinstance(d, dict) else {"data": d}), r.status_code, r
+
+
+AUTH_MSG = {
+    "USER_ALREADY_EXISTS": "An account with this email already exists. Try signing in.",
+    "INVALID_EMAIL_OR_PASSWORD": "Wrong email/username or password.",
+    "INVALID_PASSWORD": "Wrong email/username or password.",
+    "EMAIL_NOT_VERIFIED": "Please verify your email first.",
+    "INVALID_OTP": "That code is not correct.",
+    "OTP_EXPIRED": "That code has expired. Please request a new one.",
+    "TOO_MANY_ATTEMPTS": "Too many wrong tries. Please request a new code.",
+    "PASSWORD_TOO_SHORT": "Password must be at least 8 characters.",
+    "PASSWORD_TOO_LONG": "That password is too long.",
+    "INVALID_EMAIL": "Enter a valid email address.",
+    "USER_NOT_FOUND": "We could not find that account.",
+    "NETWORK": "Could not reach the sign-in service. Please try again.",
+}
+
+
+def auth_error(d, status):
+    code = str(d.get("code") or "").upper()
+    if code in AUTH_MSG:
+        return AUTH_MSG[code]
+    if status == 429:
+        return "Too many attempts. Please wait a few minutes."
+    msg = str(d.get("message") or "")
+    return msg[:140] if msg and status < 500 else "Something went wrong. Please try again."
+
+
+def user_secret():
+    import hashlib
+    return (env("AUTH_SECRET") or hashlib.sha256(
+        ("user:" + env("ADMIN_SECRET") + DATABASE_URL + ORBIT_KEY + TL_KEY).encode()).hexdigest()).encode()
+
+
+def sign_token(purpose, data, ttl):
+    import base64
+    import hashlib
+    import hmac
+    raw = base64.urlsafe_b64encode(json.dumps({"d": data, "e": int(time.time()) + ttl}).encode()).decode().rstrip("=")
+    return raw + "." + hmac.new(user_secret(), (purpose + "." + raw).encode(), hashlib.sha256).hexdigest()
+
+
+def read_token(purpose, tok):
+    import base64
+    import hashlib
+    import hmac
+    try:
+        raw, sig = (tok or "").split(".")
+        good = hmac.new(user_secret(), (purpose + "." + raw).encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, good):
+            return None
+        d = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+        return d["d"] if d["e"] > time.time() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def mask_email(e):
+    name, _, dom = e.partition("@")
+    return (name[:2] + "***@" + dom) if name else e
+
+
+def profile_by(field, value):
+    rows = db("GET", "profiles", {field: f"eq.{value}", "select": "*", "limit": "1"})
+    return rows[0] if rows else None
+
+
+def new_profile(uid, email, username, verified=False):
+    return db("POST", "profiles", body={"user_id": uid, "email": email.lower(), "username": username,
+                                        "username_lc": username.lower(), "verified": verified})[0]
+
+
+def touch_profile(uid):
+    db("PATCH", "profiles", {"user_id": f"eq.{uid}"}, {"last_seen": now()})
+
+
+def neon_user(email):
+    rows = _run('SELECT id, name, "emailVerified" AS verified FROM neon_auth."user" WHERE lower(email) = lower(%s) LIMIT 1', [email])
+    return rows[0] if rows else None
+
+
+def clean_username(name, taken=lambda n: False):
+    base = re.sub(r"[^A-Za-z0-9_]", "", name or "")[:16] or "user"
+    if len(base) < 3:
+        base += "user"
+    cand = base
+    while taken(cand) or cand.lower() in RESERVED_NAMES:
+        cand = base[:14] + secrets.token_hex(2)
+    return cand
+
+
+def make_login_link(uid):
+    import hashlib
+    tok = secrets.token_urlsafe(32)
+    exp = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=15)).isoformat()
+    db("POST", "login_links", body={"token_hash": hashlib.sha256(tok.encode()).hexdigest(), "user_id": uid, "expires_at": exp})
+    return tok
+
+
+def consume_login_link(tok):
+    import hashlib
+    rows = db("PATCH", "login_links", {"token_hash": f"eq.{hashlib.sha256((tok or '').encode()).hexdigest()}", "used": "eq.false",
+                                       "expires_at": f"gte.{now()}"}, {"used": True})
+    return rows[0]["user_id"] if rows else None
