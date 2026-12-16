@@ -1,0 +1,22 @@
+<div class="offer">
+  <h2 style="margin:0 0 6px">What we offer</h2>
+  <p class="sub">Create a free account to see every service and price.</p>
+  <div class="grid3">
+    <div class="card feat" data-p="boosts"><div class="ic2">📈</div><strong>Social media boosts</strong><p>Followers, likes, views, comments and more for Instagram, TikTok, YouTube, Facebook, WhatsApp, Telegram, X and other platforms. Paste your public link, pay with M-Pesa and delivery starts automatically.</p></div>
+    <div class="card feat" data-p="bots"><div class="ic2">🤖</div><strong>WhatsApp bot hosting</strong><p>Deploy a WhatsApp bot with your session ID in minutes. Pick a plan, pay with M-Pesa and we keep it online for the days you choose.</p></div>
+    <div class="card feat" data-p="panels"><div class="ic2">🖥️</div><strong>Panel servers</strong><p>Get a hosting panel server with your own login, ready for your bots and apps.</p></div>
+    <div class="card feat" data-p="store"><div class="ic2">⚡</div><strong>PRO store</strong><p>A second catalogue with extra services, bundle deals and promo codes.</p></div>
+  </div>
+  <h3 style="margin:26px 0 10px">Why create an account?</h3>
+  <ul class="ticks">
+    <li>See all services and prices</li><li>Every order and its progress in one place</li><li>Your M-Pesa number remembered for faster checkout</li>
+    <li>Email updates when your order is ready</li><li>Password-protected, with email-code verification</li>
+  </ul>
+  <div class="tags" id="offerPlats" style="margin-top:14px"></div>
+</div>
+<script>
+fetch('/api/public/offer').then(r=>r.json()).then(d=>{
+  const P=d.products||{};document.querySelectorAll('.offer [data-p]').forEach(c=>{if(d.products&&P[c.dataset.p]===false)c.style.display='none'});
+  const box=document.getElementById('offerPlats');(d.platforms||[]).forEach(n=>{const s=document.createElement('span');s.className='tg';s.textContent=n;box.appendChild(s)});
+}).catch(()=>{});
+</script>
