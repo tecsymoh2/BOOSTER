@@ -187,6 +187,9 @@ alter table orders add column if not exists user_id text;
 create index if not exists orders_user_idx on orders(user_id);
 alter table profiles enable row level security;
 alter table login_links enable row level security;
+alter table service_overrides add column if not exists description text;
+alter table pro_services add column if not exists description text;
+alter table orders add column if not exists notified text;
 alter table service_overrides enable row level security;
 alter table orders enable row level security;
 alter table settings enable row level security;
@@ -501,6 +504,14 @@ def _mult_for(x):
     return (1 + max(m, 0) / 100.0) * RATE_TO_KES
 
 
+def _tri(v):
+    if isinstance(v, bool):
+        return v
+    if v is None or str(v).strip() == "":
+        return None
+    return str(v).strip().lower() in ("1", "true", "yes")
+
+
 def public_services():
     hidden, ovs, out = _hidden(), get_overrides(), []
     for x in get_services():
@@ -510,9 +521,11 @@ def public_services():
         try:
             name, cat = str(x.get("name", "")), str(x.get("category") or "Other")
             ov = ovs.get(sid) or {}
+            desc = (ov.get("description") or str(x.get("description") or x.get("desc") or x.get("details") or "")).strip()[:600]
             parts = [p.strip() for p in display_name(x, ov).split("|") if p.strip()] or [name]
             out.append({"id": sid, "name": " \u00b7 ".join(parts), "title": parts[0], "tags": parts[1:],
-                        "note": ov.get("note") or "", "pinned": bool(ov.get("pinned")), "category": cat,
+                        "note": ov.get("note") or "", "desc": desc, "refill": _tri(x.get("refill")), "cancel": _tri(x.get("cancel")),
+                        "stype": str(x.get("type") or "")[:30], "pinned": bool(ov.get("pinned")), "category": cat,
                         "platform": detect_platform(cat, name), "type": detect_type(cat, name),
                         "price": float(x["rate"]) * _mult_for(x), "min": int(float(x["min"])), "max": int(float(x["max"]))})
         except (KeyError, TypeError, ValueError):
@@ -560,7 +573,10 @@ def patch(oid, fields, cond=None):
     params = {"id": f"eq.{oid}"}
     params.update(cond or {})
     fields = dict(fields, updated_at=now())
-    return db("PATCH", "orders", params, fields)
+    rows = db("PATCH", "orders", params, fields)
+    if rows and "status" in fields:
+        notify_order(rows[0])
+    return rows
 
 
 def get_order(pid):
@@ -1234,7 +1250,8 @@ def _boost_row(x):
         return float(x[k]) if x.get(k) is not None else None
     return {"uid": f"{x['provider']}-{x['id']}", "id": int(x["id"]), "provider": str(x["provider"]), "name": name[:300],
             "category": cat[:200], "platform": plat, "type": bwm_type(cat, name, plat), "price_xd": num("price_per_1000_xd"),
-            "price_ksh": num("price_per_1000_ksh"), "min": int(float(x["min"])), "max": int(float(x["max"]))}
+            "price_ksh": num("price_per_1000_ksh"), "min": int(float(x["min"])), "max": int(float(x["max"])),
+            "description": str(x.get("description") or x.get("desc") or "")[:600]}
 
 
 def bwm_sync_services():
@@ -1322,7 +1339,7 @@ def boost_services(platform, typ="", q="", limit=40, offset=0):
         try:
             parts = [p.strip() for p in tidy_name(r["name"]).split("|") if p.strip()] or [r["name"]]
             out.append({"uid": r["uid"], "title": parts[0], "tags": parts[1:], "type": r["type"],
-                        "price": _boost_per1000(r), "min": r["min"], "max": r["max"]})
+                        "price": _boost_per1000(r), "min": r["min"], "max": r["max"], "desc": r.get("description") or ""})
         except ValueError:
             continue
     return total, out
@@ -1525,3 +1542,94 @@ def consume_login_link(tok):
     rows = db("PATCH", "login_links", {"token_hash": f"eq.{hashlib.sha256((tok or '').encode()).hexdigest()}", "used": "eq.false",
                                        "expires_at": f"gte.{now()}"}, {"used": True})
     return rows[0]["user_id"] if rows else None
+
+
+# ---------------------------------------------------------------- sign-in domains (Neon API), notifications, public offer
+NEON_API_KEY = env("NEON_API_KEY")
+NEON_PROJECT = env("NEON_PROJECT_ID", "calm-cake-91378057")
+NEON_BRANCH = env("NEON_BRANCH_ID", "br-tiny-cherry-bdkjd7xh")
+
+
+def neon_api(method, body=None):
+    if not NEON_API_KEY:
+        return {"error": "NEON_API_KEY is not set"}, 0
+    try:
+        r = requests.request(method, f"https://console.neon.tech/api/v2/projects/{NEON_PROJECT}/branches/{NEON_BRANCH}/auth/domains",
+                             json=body, headers={"Authorization": f"Bearer {NEON_API_KEY}", "Accept": "application/json"}, timeout=20)
+        return _json(r), r.status_code
+    except requests.RequestException as e:
+        return {"error": f"Could not reach Neon: {str(e)[:80]}"}, 0
+
+
+def auth_domains():
+    d, code = neon_api("GET")
+    if code != 200:
+        raise RuntimeError(str(d.get("message") or d.get("error") or f"Neon answered {code}")[:160])
+    out = []
+    for key in ("domains", "trusted_origins", "data"):
+        v = d.get(key) if isinstance(d, dict) else None
+        for x in v if isinstance(v, list) else []:
+            out.append(x if isinstance(x, str) else str((x or {}).get("domain") or (x or {}).get("origin") or (x or {}).get("url") or ""))
+    return sorted({x for x in out if x})
+
+
+def add_auth_domain(domain):
+    d, code = neon_api("POST", {"domain": domain, "auth_provider": "better_auth"})
+    if code not in (200, 201):
+        raise RuntimeError(str(d.get("message") or d.get("error") or f"Neon answered {code}")[:160])
+
+
+def remove_auth_domain(domain):
+    d, code = neon_api("DELETE", {"auth_provider": "better_auth", "domains": [{"domain": domain}]})
+    if code not in (200, 201, 204):
+        raise RuntimeError(str(d.get("message") or d.get("error") or f"Neon answered {code}")[:160])
+
+
+NOTIFY = {"processing": ("Payment received", "We got your payment and started working on your order."),
+          "completed": ("Order complete", "Your order is complete. Thank you for choosing us!"),
+          "partial": ("Order partly delivered", "Part of your order was delivered. Contact support and we will sort out the rest."),
+          "canceled": ("Order cancelled", "Your order could not be completed. Contact support with your Order ID and we will help you.")}
+
+
+def notify_order(o):
+    """Email the customer (signed-in orders only) when their order reaches a new stage. Never raises."""
+    try:
+        st = o.get("status")
+        if st not in NOTIFY or not o.get("user_id") or o.get("notified") == st or not smtp_ready():
+            return
+        prof = db("GET", "profiles", {"user_id": f"eq.{o['user_id']}", "select": "email,username", "limit": "1"})
+        if not prof:
+            return
+        title, line = NOTIFY[st]
+        base = env("SITE_URL").rstrip("/")
+        link = f"{base}/track/{o['public_id']}" if base else ""
+        text = f"Hi {prof[0]['username']},\n\n{line}\n\nOrder ID: {o['public_id']}\n" + (f"Track it here: {link}\n" if link else "")
+        html = f"<p>Hi {prof[0]['username']},</p><p>{line}</p><p>Order ID: <b>{o['public_id']}</b></p>" + \
+               (f'<p><a href="{link}" style="background:#12b76a;color:#04210f;padding:10px 18px;border-radius:10px;text-decoration:none;font-weight:700">Track your order</a></p>' if link else "")
+        send_mail(prof[0]["email"], f"{SITE_NAME}: {title} ({o['public_id']})", text, html)
+        db("PATCH", "orders", {"id": f"eq.{o['id']}"}, {"notified": st})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def public_offer():
+    """Names only (no prices or service lists) so signed-out visitors can see what we sell."""
+    def load():
+        names, products = set(), {"boosts": False, "bots": False, "panels": False, "store": False}
+        cfg = pro_cfg()
+        on = bool(cfg["key"] and cfg["enabled"])
+        try:
+            bp = boost_platforms() if on and cfg["boosts_on"] else []
+            names |= {p["name"] for p in bp if p["name"] != "Other"}
+            products["boosts"] = bool(bp)
+        except Exception:  # noqa: BLE001
+            pass
+        products["bots"], products["panels"] = bool(on and cfg["bots_on"]), bool(on and cfg["panels_on"])
+        try:
+            ps = platform_summary(public_services())
+            names |= {p["name"] for p in ps if p["name"] != "Other"}
+            products["store"] = bool(ps)
+        except Exception:  # noqa: BLE001
+            pass
+        return {"platforms": sorted(names), "products": products}
+    return cached("public_offer", 300, load)

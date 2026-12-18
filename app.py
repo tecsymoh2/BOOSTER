@@ -10,12 +10,19 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from flask import Flask, Response, g, jsonify, make_response, render_template, request  # noqa: E402
+from flask import Flask, Response, g, jsonify, make_response, redirect, render_template, request  # noqa: E402
 from werkzeug.exceptions import HTTPException  # noqa: E402
 
 import core as c  # noqa: E402
 
 app = Flask(__name__)
+
+
+def need_login():
+    """Services, prices and ordering are for signed-in customers only."""
+    if current_user():
+        return None
+    return jsonify({"ok": False, "auth": True, "error": "Please sign in to continue."}), 401
 
 
 def err(msg, code=400):
@@ -68,7 +75,7 @@ def on_error(e):
 # ------------------------------------------------------------------ pages
 @app.get("/")
 def index():
-    return render_template("index.html")
+    return render_template("home.html")
 
 
 @app.errorhandler(404)
@@ -86,7 +93,7 @@ def robots():
 @app.get("/sitemap.xml")
 def sitemap():
     base = site_base()
-    urls = ["/", "/terms", "/privacy"] + (["/pro"] if c.pro_cfg()["key"] and c.pro_cfg()["enabled"] else []) + ["/" + p["slug"] for p in nav_platforms()]
+    urls = ["/", "/pro", "/login", "/terms", "/privacy"] + ["/pro/" + p["slug"] for p in nav_platforms()]
     xml = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + \
           "".join(f"<url><loc>{base}{u}</loc></url>" for u in urls) + "</urlset>"
     return Response(xml, mimetype="application/xml")
@@ -125,6 +132,9 @@ def config():
 
 @app.get("/api/services")
 def services():
+    gate = need_login()
+    if gate:
+        return gate
     try:
         svcs = c.public_services()
         return jsonify({"ok": True, "services": svcs, "platforms": c.platform_summary(svcs)})
@@ -148,6 +158,9 @@ def too_many(ip):
 
 @app.post("/api/quote")
 def quote():
+    gate = need_login()
+    if gate:
+        return gate
     b = request.get_json(silent=True) or {}
     if b.get("code") and too_many(client_ip()):
         return err("Too many attempts. Please wait a few minutes.", 429)
@@ -161,6 +174,9 @@ def quote():
 
 @app.post("/api/checkout")
 def checkout():
+    gate = need_login()
+    if gate:
+        return gate
     if c.get_settings().get("maintenance") == "1":
         return err("The store is temporarily closed. Please try again soon.", 503)
     b = request.get_json(silent=True) or {}
@@ -269,8 +285,19 @@ def checkout():
     return err(str(msg), 502)
 
 
+@app.get("/api/public/offer")
+def public_offer_api():
+    try:
+        return jsonify({"ok": True, **c.public_offer()})
+    except Exception:  # noqa: BLE001
+        return jsonify({"ok": True, "platforms": [], "products": {}})
+
+
 @app.get("/api/popular")
 def popular():
+    gate = need_login()
+    if gate:
+        return gate
     try:
         items = c.popular_services()
     except Exception:  # noqa: BLE001
@@ -280,6 +307,9 @@ def popular():
 
 @app.get("/api/bundles")
 def bundles():
+    gate = need_login()
+    if gate:
+        return gate
     try:
         return jsonify({"ok": True, "bundles": c.public_bundles()})
     except Exception:  # noqa: BLE001
@@ -599,7 +629,7 @@ def admin_services():
             out.append({"id": sid, "name": x.get("name", ""), "display": c.display_name(x, ov), "category": x.get("category", ""),
                         "platform": c.detect_platform(str(x.get("category") or ""), str(x.get("name") or "")),
                         "cost": float(x["rate"]), "price": float(x["rate"]) * c._mult_for(x), "hidden": sid in hidden,
-                        "custom_name": ov.get("display_name") or "", "note": ov.get("note") or "",
+                        "custom_name": ov.get("display_name") or "", "note": ov.get("note") or "", "description": ov.get("description") or "",
                         "pinned": bool(ov.get("pinned")), "markup": ov.get("markup")})
         except (KeyError, TypeError, ValueError):
             continue
@@ -628,7 +658,8 @@ def admin_override():
         if not 0 <= markup <= 1000:
             return err("Markup must be between 0 and 1000.")
     row = {"service_id": sid, "display_name": str(b.get("display_name", "")).strip()[:150] or None,
-           "note": str(b.get("note", "")).strip()[:80] or None, "pinned": bool(b.get("pinned")), "markup": markup}
+           "note": str(b.get("note", "")).strip()[:80] or None, "pinned": bool(b.get("pinned")), "markup": markup,
+           "description": str(b.get("description", "")).strip()[:600] or None}
     c.db("POST", "service_overrides", {"on_conflict": "service_id"}, [row])
     c._cache.pop("overrides", None)
     return jsonify({"ok": True})
@@ -1170,10 +1201,63 @@ def account_page():
     return render_template("account.html")
 
 
+# ------------------------------------------------------------------ admin: sign-in domains + customers
+DOMAIN_RE = re.compile(r"https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:\d{2,5})?")
+
+
+@app.get("/admin/api/auth-domains")
+def admin_domains_get():
+    g1 = admin_guard()
+    if g1:
+        return g1
+    out = {"ok": True, "configured": bool(c.NEON_API_KEY), "site": site_base(), "domains": []}
+    if c.NEON_API_KEY:
+        try:
+            out["domains"] = c.auth_domains()
+        except RuntimeError as e:
+            out["error"] = str(e)
+    return jsonify(out)
+
+
+@app.post("/admin/api/auth-domains")
+def admin_domains_post():
+    g1 = admin_guard()
+    if g1:
+        return g1
+    b = request.get_json(silent=True) or {}
+    domain = str(b.get("domain", "")).strip().rstrip("/").lower()
+    if not DOMAIN_RE.fullmatch(domain):
+        return err("Enter an address like https://shop.example.com (https, no path).")
+    if not c.NEON_API_KEY:
+        return err("Add NEON_API_KEY in Vercel first (Neon console, Account settings, API keys).", 400)
+    try:
+        if b.get("action") == "remove":
+            c.remove_auth_domain(domain)
+        else:
+            c.add_auth_domain(domain)
+    except RuntimeError as e:
+        return err(str(e), 502)
+    return jsonify({"ok": True})
+
+
+@app.get("/admin/api/customers")
+def admin_customers():
+    g1 = admin_guard()
+    if g1:
+        return g1
+    q = re.sub(r"[^A-Za-z0-9@._+-]", "", request.args.get("q", ""))[:40]
+    rows = c._run("SELECT p.user_id, p.username, p.email, p.verified, p.last_seen, p.created_at, "
+                  "(SELECT count(*) FROM orders o WHERE o.user_id = p.user_id) AS orders FROM profiles p "
+                  "WHERE (%s = '' OR p.username ILIKE %s OR p.email ILIKE %s) ORDER BY p.created_at DESC LIMIT 100",
+                  [q, f"%{q}%", f"%{q}%"])
+    total = c._run("SELECT count(*) AS n FROM profiles")[0]["n"]
+    return jsonify({"ok": True, "customers": rows, "total": total})
+
+
 # ------------------------------------------------------------------ PRO: bot hosting
 @app.get("/pro")
 def pro_page():
-    return render_template("pro.html")
+    return render_template("orbit.html")
 
 
 @app.get("/PRO")
@@ -1184,6 +1268,9 @@ def pro_upper():
 
 @app.get("/api/pro/catalog")
 def pro_catalog_api():
+    gate = need_login()
+    if gate:
+        return gate
     cfg = c.pro_cfg()
     if not cfg["key"] or not cfg["enabled"]:
         return jsonify({"ok": True, "enabled": False})
@@ -1217,6 +1304,9 @@ def _boost_on():
 
 @app.get("/api/pro/boost/platforms")
 def boost_platforms_api():
+    gate = need_login()
+    if gate:
+        return gate
     if not _boost_on():
         return jsonify({"ok": True, "platforms": []})
     try:
@@ -1227,6 +1317,9 @@ def boost_platforms_api():
 
 @app.get("/api/pro/boost/types")
 def boost_types_api():
+    gate = need_login()
+    if gate:
+        return gate
     if not _boost_on():
         return jsonify({"ok": True, "types": []})
     return jsonify({"ok": True, "types": c.boost_types(request.args.get("platform", "")[:40])})
@@ -1234,6 +1327,9 @@ def boost_types_api():
 
 @app.get("/api/pro/boost/services")
 def boost_services_api():
+    gate = need_login()
+    if gate:
+        return gate
     if not _boost_on():
         return jsonify({"ok": True, "total": 0, "services": []})
     q = re.sub(r"[^\w .+-]", "", request.args.get("q", ""))[:40]
@@ -1247,6 +1343,9 @@ def boost_services_api():
 
 @app.get("/api/pro/check")
 def pro_check():
+    gate = need_login()
+    if gate:
+        return gate
     name = request.args.get("name", "").strip().lower()
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,38}[a-z0-9]", name):
         return jsonify({"ok": True, "valid": False, "available": False})
@@ -1370,6 +1469,13 @@ def admin_pro_bot_action(bid, act):
 
 # ------------------------------------------------------------------ SEO platform pages (keep last: catch-all)
 @app.get("/<slug>")
+def legacy_platform(slug):
+    if slug in {c.slugify(p[0]) for p in c.PLATFORMS}:
+        return redirect(f"/pro/{slug}", 301)
+    return not_found(None)
+
+
+@app.get("/pro/<slug>")
 def platform_page(slug):
     if not re.fullmatch(r"[a-z0-9-]{2,30}", slug) or slug == "other":
         return not_found(None)
@@ -1380,6 +1486,16 @@ def platform_page(slug):
     p = next((x for x in c.platform_summary(svcs) if c.slugify(x["name"]) == slug), None)
     if not p:
         return not_found(None)
+    if not current_user(False):          # signed-out visitors only get a description, no services or prices
+        base = site_base()
+        canonical = f"{base}/pro/{slug}"
+        ld = {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
+            {"@type": "ListItem", "position": 1, "name": "Home", "item": base + "/"},
+            {"@type": "ListItem", "position": 2, "name": p["name"], "item": canonical}]}
+        return render_template("platform.html", p=p, services=[], types=[], kinds="followers, likes, views and more", min_price=0,
+                               intro=f"Grow your {p['name']} with followers, likes, views and more. Create a free account to see our "
+                                     f"{p['name']} services, pay securely with M-Pesa and track every order live.",
+                               ld=ld, canonical=canonical, gated=True)
     items = [s for s in svcs if s["platform"] == p["name"]]
     counts = {}
     for s in items:
@@ -1391,7 +1507,7 @@ def platform_page(slug):
              "no sign-up, and track your order live.")
     items = items[:300]
     base = site_base()
-    canonical = f"{base}/{slug}"
+    canonical = f"{base}/pro/{slug}"
     ld = {"@context": "https://schema.org", "@graph": [
         {"@type": "BreadcrumbList", "itemListElement": [
             {"@type": "ListItem", "position": 1, "name": "Home", "item": base + "/"},
@@ -1402,4 +1518,4 @@ def platform_page(slug):
                 "offers": {"@type": "Offer", "priceCurrency": "KES", "price": f"{s['price']:.2f}", "description": "Price per 1000"}}}
             for i, s in enumerate(items[:20])]}]}
     return render_template("platform.html", p=p, services=items, types=types, kinds=kinds, min_price=min_price,
-                           intro=intro, ld=ld, canonical=canonical)
+                           intro=intro, ld=ld, canonical=canonical, gated=False)
