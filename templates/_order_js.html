@@ -1,5 +1,9 @@
 <script>
 let MINORD=1,cur=null,timer=null;
+function detailLines(s){const L=[];if(s.desc)L.push(s.desc);
+  if(s.refill===true)L.push('♻️ Refill available');else if(s.refill===false)L.push('No refill');
+  if(s.cancel===true)L.push('Cancel supported');
+  if(s.stype&&s.stype.toLowerCase()!=='default')L.push('Type: '+s.stype);return L}
 const kes=n=>'KES '+Number(n).toLocaleString('en-KE',{maximumFractionDigits:2});
 const HINT={Instagram:'https://instagram.com/username',TikTok:'https://tiktok.com/@username',WhatsApp:'https://whatsapp.com/channel/…',Facebook:'https://facebook.com/yourpage',YouTube:'https://youtube.com/watch?v=…','X (Twitter)':'https://x.com/username',Telegram:'https://t.me/yourchannel'};
 async function j(u,o){const r=await fetch(u,o);const d=await r.json().catch(()=>({}));return{ok:r.ok,d}}
@@ -13,7 +17,7 @@ function openOrder(s){
   cur=s;curB=null;resetPromo();
   $('#qtyRow').style.display='block';$('#bItems').style.display='none';$('#oLabel').textContent='Link (public profile or post)';
   $('#oName').textContent=s.title;$('#oInfo').style.whiteSpace='pre-line';
-  $('#oInfo').textContent=(s.tags&&s.tags.length?s.tags.join(' · ')+'\n':'')+(s.note?'⏱ '+s.note+'\n':'')+kes(s.price)+' per 1000 · Min '+s.min.toLocaleString()+' · Max '+s.max.toLocaleString();
+  $('#oInfo').textContent=(s.tags&&s.tags.length?s.tags.join(' · ')+'\n':'')+(s.note?'⏱ '+s.note+'\n':'')+kes(s.price)+' per 1000 · Min '+s.min.toLocaleString()+' · Max '+s.max.toLocaleString()+(detailLines(s).length?'\n'+detailLines(s).join('\n'):'');
   $('#oLink').placeholder=HINT[s.platform]||'https://…';
   $('#oQty').min=s.min;$('#oQty').max=s.max;$('#oQty').value=s.min;
   const qc=$('#qchips');qc.textContent='';
@@ -63,6 +67,7 @@ $('#oPay').onclick=async()=>{
   const {ok,d}=await j('/api/checkout',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(curB?{bundle:curB.id,link,phone,accepted:true,code:applied}:{service:cur.id,link,quantity:q,phone,accepted:true,code:applied})});
   $('#oPay').disabled=false;$('#oPay').textContent='Pay with M-Pesa';
+  if(!ok&&d.auth){location.href='/login?next='+encodeURIComponent(location.pathname);return}
   if(!ok)return e.textContent=d.error||'Something went wrong. Please try again.';
   saveRecent(d.public_id,curB?curB.name:cur.name);
   $('#wAmt').textContent=kes(d.amount);$('#wId').textContent=d.public_id;show('v2');poll(d.public_id,0);

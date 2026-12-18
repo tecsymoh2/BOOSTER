@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block head %}<link rel="canonical" href="{{ canonical }}">
+<script type="application/ld+json">{{ {"@context":"https://schema.org","@type":"WebSite","name":site,"url":canonical}|tojson }}</script>{% endblock %}
+{% block body %}
+{% include "_nav.html" %}
+<header class="hero"><div class="wrap">
+  <span class="pill">⚡ PRO store</span><span class="pill">🎁 Bundles &amp; promo codes</span><span class="pill">📱 Pay with M-Pesa</span>
+  <h1>More services.<br><em>Better deals.</em></h1>
+  <p>Extra platforms and services, bundle deals and promo codes. Pick a platform, choose a service and confirm the M-Pesa prompt on your phone.</p>
+  <div class="herobar">
+    <a class="btn" href="#services">Choose a platform ↓</a>
+    <form class="trackbox" id="tf"><input id="tq" maxlength="8" placeholder="Have an Order ID?" aria-label="Order ID"><button class="btn sm" style="box-shadow:none">Track</button></form>
+  </div>
+</div></header>
+
+<main class="wrap">
+{% include "_gate.html" %}
+<section class="section" id="services">
+  <div id="pickView">
+    <h2>What do you want to grow?</h2>
+    <p class="sub">Tap a platform to see the services available.</p>
+    <div class="plats" id="plats"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
+    <div id="bunWrap" style="display:none;margin-top:38px"><h2>🎁 Bundle deals</h2><p class="sub">Several services in one order, at a better price.</p><div class="bundles" id="bundles"></div></div>
+    <div id="popWrap" style="display:none;margin-top:38px"><h2>🔥 Popular right now</h2><p class="sub">What other customers are ordering.</p><div class="hrow" id="pop"></div></div>
+  </div>
+
+  <div id="svcView" class="panel">
+    <div class="phead">
+      <button class="btn ghost sm" id="back">← All platforms</button>
+    </div>
+    <div class="phead"><div class="ic" id="pIcon"></div><h3 id="pName"></h3></div>
+    <div class="chips" id="chips"></div>
+    <div class="tools">
+      <input id="q" placeholder="Filter these services…" aria-label="Filter services">
+      <select id="sort" aria-label="Sort"><option value="rec">Recommended</option><option value="asc">Price: low to high</option><option value="desc">Price: high to low</option></select>
+    </div>
+    <div id="list" class="list"></div>
+    <div class="center"><button class="btn ghost" id="more" style="display:none">Show more</button></div>
+  </div>
+</section>
+
+<section class="section">
+  <h2>Why choose {{ site }}</h2><p class="sub">Built for speed, safety and simplicity.</p>
+  <div class="grid3">
+    <div class="card feat"><div class="ic2">⚡</div><strong>Instant checkout</strong><p>No account. Pick, pay and you're done in under a minute.</p></div>
+    <div class="card feat"><div class="ic2">🔒</div><strong>Secure M-Pesa</strong><p>Pay with the official STK prompt. We never see your PIN.</p></div>
+    <div class="card feat"><div class="ic2">📍</div><strong>Live order tracking</strong><p>Follow progress any time with your Order ID.</p></div>
+    <div class="card feat"><div class="ic2">💬</div><strong>WhatsApp support</strong><p>Real help one tap away if anything goes wrong.</p></div>
+  </div>
+</section>
+
+<section class="section">
+  <h2>How it works</h2><p class="sub">Three quick steps.</p>
+  <div class="grid3">
+    <div class="card step"><b>1</b><strong>Pick a service</strong><p class="mute">Choose a platform, then the service you want.</p></div>
+    <div class="card step"><b>2</b><strong>Add link &amp; pay</strong><p class="mute">Paste your public link and enter your M-Pesa number.</p></div>
+    <div class="card step"><b>3</b><strong>Get your order</strong><p class="mute">Enter your PIN. We start as soon as payment is confirmed.</p></div>
+  </div>
+</section>
+
+<section class="section">
+  <h2>Questions</h2><p class="sub">Quick answers.</p>
+  <details><summary>Do I need an account?</summary><p>Yes, a free account. It shows you the services and prices, keeps your orders in one place and remembers your M-Pesa number. You can still track any order with its Order ID.</p></details>
+  <details><summary>Is my profile safe?</summary><p>We never ask for your password. Your profile or post must be public so the service can reach it.</p></details>
+  <details><summary>How long does delivery take?</summary><p>Most orders start within minutes. Speed varies by service and is not guaranteed. See our Terms.</p></details>
+  <details><summary>I paid but nothing happened</summary><p>Open Track order with your Order ID, or tap the chat button and send us the ID and your M-Pesa receipt.</p></details>
+</section>
+</main>
+{% include "_footer.html" %}
+
+{% include "_order.html" %}
+{% endblock %}
+
+{% block scripts %}
+{% include "_order_js.html" %}
+<script>
+let ALL=[],PLATS=[],plat=null,type='',shown=24;
+const slug=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+$('#tf').onsubmit=e=>{e.preventDefault();const v=$('#tq').value.trim();if(v)location.href='/track/'+encodeURIComponent(v.toUpperCase())};
+function showGate(){$('#services').style.display='none';$('#gate').style.display='block'}
+MEP.then(m=>{if(!m||!m.user){showGate();return null}return j('/api/services')}).then(res=>{
+  if(!res)return;const {ok,d}=res;
+  if(d&&d.auth){showGate();return}
+  if(!ok){$('#plats').textContent='Services are temporarily unavailable. Please refresh in a moment.';return}
+  ALL=d.services;PLATS=d.platforms;drawPlats();fromHash();loadExtras();
+});
+const icoOf=n=>{const p=PLATS.find(x=>x.name===n);return p?p.icon:'✨'};
+function loadExtras(){
+  j('/api/popular').then(({d})=>{
+    const s=d.services||[];if(!s.length)return;
+    const box=$('#pop');box.textContent='';
+    s.forEach(x=>{const c=el('div','card pcard');c.onclick=()=>openOrder(x);
+      c.appendChild(el('div','pi',icoOf(x.platform)));c.appendChild(el('div','pn',x.title));
+      c.appendChild(el('div','pp',kes(x.price)+' / 1000'));box.appendChild(c)});
+    $('#popWrap').style.display='block';
+  });
+  j('/api/bundles').then(({d})=>{
+    const bs=d.bundles||[];if(!bs.length)return;
+    const box=$('#bundles');box.textContent='';
+    bs.forEach(b=>{
+      const c=el('div','card bcard');
+      const h=el('div','bh');h.appendChild(el('span','bic',b.icon));h.appendChild(el('strong',null,b.name));c.appendChild(h);
+      if(b.description)c.appendChild(el('p','mute bd',b.description));
+      const ul=el('div','bl');b.items.forEach(i=>ul.appendChild(el('div',null,'✓ '+Number(i.quantity).toLocaleString()+' × '+i.name)));c.appendChild(ul);
+      const f=el('div','bf');const pr=el('div');pr.appendChild(el('b',null,kes(b.total)));
+      if(b.subtotal>b.total){pr.appendChild(el('s',null,kes(b.subtotal)));pr.appendChild(el('span','tag','Save '+kes(b.subtotal-b.total)))}
+      f.appendChild(pr);const bt=el('button','btn sm','Get bundle');bt.onclick=()=>openBundle(b);f.appendChild(bt);c.appendChild(f);box.appendChild(c);
+    });
+    $('#bunWrap').style.display='block';
+  });
+}
+function drawPlats(){
+  const box=$('#plats');box.textContent='';
+  PLATS.forEach(p=>{
+    const b=el('a','plat');b.href=p.name==='Other'?'#other':'/pro/'+slug(p.name);
+    const ic=el('div','ic',p.icon);ic.style.background=p.color;b.appendChild(ic);
+    b.appendChild(el('b',null,p.name));b.appendChild(el('small',null,p.count+(p.count===1?' service':' services')));
+    b.onclick=ev=>{ev.preventDefault();location.hash=slug(p.name)};box.appendChild(b);
+  });
+}
+function fromHash(){
+  const h=location.hash.slice(1),p=PLATS.find(x=>slug(x.name)===h);
+  if(p){plat=p;type='';shown=24;$('#q').value='';$('#sort').value='rec';
+    $('#pickView').style.display='none';$('#svcView').classList.add('open');
+    $('#pIcon').textContent=p.icon;$('#pIcon').style.background=p.color;$('#pName').textContent=p.name;
+    renderChips();render();if(window.scrollY>400||true)document.getElementById('services').scrollIntoView()}
+  else if(h!=='services'||plat){plat=null;$('#svcView').classList.remove('open');$('#pickView').style.display='block'}
+}
+window.addEventListener('hashchange',fromHash);
+$('#back').onclick=()=>{location.hash='services'};
+
+function inPlat(){return ALL.filter(s=>s.platform===plat.name)}
+function renderChips(){
+  const items=inPlat(),counts={};items.forEach(s=>counts[s.type]=(counts[s.type]||0)+1);
+  const box=$('#chips');box.textContent='';
+  const mk=(label,val,n)=>{const c=el('button','chip'+(type===val?' on':''),label);c.type='button';const i=el('i',null,n);c.appendChild(i);
+    c.onclick=()=>{type=val;shown=24;renderChips();render()};box.appendChild(c)};
+  mk('All','',items.length);
+  Object.entries(counts).sort((a,b)=>b[1]-a[1]).forEach(([k,n])=>mk(k,k,n));
+}
+function render(){
+  if(!plat)return;
+  const q=$('#q').value.toLowerCase().trim(),so=$('#sort').value;
+  let f=inPlat().filter(s=>(!type||s.type===type)&&(!q||(s.name+' '+s.category).toLowerCase().includes(q)));
+  if(so==='asc')f.sort((a,b)=>a.price-b.price);else if(so==='desc')f.sort((a,b)=>b.price-a.price);
+  const box=$('#list');box.textContent='';
+  if(!f.length){box.appendChild(el('div','center mute','No services match your filter.'));$('#more').style.display='none';return}
+  f.slice(0,shown).forEach(s=>{
+    const row=el('div','card svc');row.onclick=()=>openOrder(s);
+    const l=el('div');const nm=el('div','n',s.title);
+    if(s.pinned){const pn=el('span','tag','⭐ Recommended');pn.style.marginLeft='8px';nm.appendChild(pn)}
+    l.appendChild(nm);
+    if(s.tags.length){const tg=el('div','tags');s.tags.forEach(x=>tg.appendChild(el('span','tg',x)));l.appendChild(tg)}
+    if(s.note)l.appendChild(el('div','note','⏱ '+s.note));
+    const dl=detailLines(s);if(dl.length){const tg2=el('button','linkbtn','ℹ️ Details');tg2.type='button';const b2=el('div','dets',dl.join('\n'));b2.style.display='none';
+      tg2.onclick=ev=>{ev.stopPropagation();b2.style.display=b2.style.display==='none'?'block':'none'};l.appendChild(tg2);l.appendChild(b2)}
+    const m=el('div','m');m.appendChild(el('span','tag',s.type));m.appendChild(el('span',null,'Min '+s.min.toLocaleString()+' · Max '+s.max.toLocaleString()));
+    l.appendChild(m);
+    const r=el('div');r.style.cssText='display:flex;gap:12px;align-items:center';
+    const p=el('div','p');p.appendChild(document.createTextNode(kes(s.price)));p.appendChild(el('small',null,'per 1000'));
+    r.appendChild(p);r.appendChild(el('button','btn sm','Order'));
+    row.appendChild(l);row.appendChild(r);box.appendChild(row);
+  });
+  $('#more').style.display=f.length>shown?'inline-flex':'none';
+}
+$('#q').oninput=()=>{shown=24;render()};$('#sort').onchange=()=>{shown=24;render()};$('#more').onclick=()=>{shown+=24;render()};
+
+</script>
+{% endblock %}

@@ -29,7 +29,7 @@ tr.click{cursor:pointer}tr.click:hover{background:var(--bg)}.scroll{overflow-x:a
   <div class="tabs">
     <button class="btn sm" data-tab="ov">Overview</button><button class="btn ghost sm" data-tab="or">Orders</button>
     <button class="btn ghost sm" data-tab="rf">Refunds</button><button class="btn ghost sm" data-tab="cp">Coupons</button>
-    <button class="btn ghost sm" data-tab="bd">Bundles</button><button class="btn ghost sm" data-tab="pr">🤖 Bots (PRO)</button><button class="btn ghost sm" data-tab="sv">Services</button><button class="btn ghost sm" data-tab="st">Settings</button>
+    <button class="btn ghost sm" data-tab="bd">Bundles</button><button class="btn ghost sm" data-tab="pr">⚡ BWM main store</button><button class="btn ghost sm" data-tab="sv">PRO services</button><button class="btn ghost sm" data-tab="cu">👥 Customers</button><button class="btn ghost sm" data-tab="st">Settings</button>
   </div>
 
   <section id="t-ov">
@@ -117,7 +117,19 @@ tr.click{cursor:pointer}tr.click:hover{background:var(--bg)}.scroll{overflow-x:a
       <div class="acts"><button class="btn ghost sm" id="prBotsBtn">Load bots</button></div><div id="prBots"></div></div>
   </section>
 
-  <section id="t-st" class="hide"><div class="card">
+  <section id="t-cu" class="hide">
+    <div class="row" style="margin-bottom:12px"><input id="cuq" placeholder="Search username or email…"><span class="mute" id="cuTotal" style="flex:none"></span></div>
+    <div class="card scroll"><table><thead><tr><th>Username</th><th>Email</th><th>Orders</th><th>Last seen</th><th>Joined</th></tr></thead><tbody id="curows"></tbody></table></div>
+  </section>
+
+  <section id="t-st" class="hide">
+  <div class="card" style="margin-bottom:14px"><strong>Sign-in domains</strong>
+    <p class="mute" style="font-size:13px;margin:4px 0 8px">Websites allowed to use customer sign-in (Neon Auth). Add every address people use to reach your store, including a new custom domain.</p>
+    <div id="domMsg" class="msg"></div><div id="domList"></div>
+    <div class="row" style="margin-top:8px"><input id="domNew" placeholder="https://shop.example.com"><button class="btn sm" id="domAdd" style="flex:none">Add domain</button></div>
+    <div class="acts"><button class="btn ghost sm" id="domThis">Add this site's address</button></div>
+  </div>
+  <div class="card">
     <label style="margin-top:0" for="mk">Markup on supplier price (%) — store-wide default</label><input id="mk" type="number" min="0" step="1">
     <label>Markup per platform (%) — leave blank to use the default</label><div id="pmBox" class="row" style="gap:8px"></div>
     <label for="an">Announcement banner (leave empty for none)</label><input id="an" maxlength="300">
@@ -163,8 +175,8 @@ $('#logout').onclick=async()=>{await api('/admin/logout',{});showLogin()};
 
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('[data-tab]').forEach(x=>x.className='btn ghost sm');b.className='btn sm';
-  ['ov','or','rf','cp','bd','pr','sv','st'].forEach(t=>$('#t-'+t).classList.toggle('hide',t!==b.dataset.tab));
-  ({ov:loadOverview,or:()=>{page=0;loadOrders()},rf:loadRefunds,cp:loadCoupons,bd:loadBundles,pr:loadPro,sv:loadServices,st:loadSettings})[b.dataset.tab]();
+  ['ov','or','rf','cp','bd','pr','sv','cu','st'].forEach(t=>$('#t-'+t).classList.toggle('hide',t!==b.dataset.tab));
+  ({ov:loadOverview,or:()=>{page=0;loadOrders()},rf:loadRefunds,cp:loadCoupons,bd:loadBundles,pr:loadPro,sv:loadServices,cu:loadCustomers,st:loadSettings})[b.dataset.tab]();
 });
 const kes=n=>'KES '+Number(n||0).toLocaleString();
 const pretty=s=>s.replace(/_/g,' ');
@@ -261,13 +273,15 @@ function editService(s){
   const nm=el('input');nm.value=s.custom_name||'';nm.placeholder=s.display;nm.maxLength=150;b.appendChild(nm);
   b.appendChild(el('label',null,'Note shown on the card (e.g. Starts in 5-30 min)'));
   const nt=el('input');nt.value=s.note||'';nt.maxLength=80;b.appendChild(nt);
+  b.appendChild(el('label',null,'Description shown to customers (optional; overrides the supplier text)'));
+  const ds=el('textarea');ds.rows=3;ds.maxLength=600;ds.value=s.description||'';b.appendChild(ds);
   b.appendChild(el('label',null,'Markup % for this service only (blank = platform or store default)'));
   const mk=el('input');mk.type='number';mk.min=0;mk.value=s.markup==null?'':s.markup;b.appendChild(mk);
   const pl=el('label','sw');pl.style.marginTop='14px';const pc=el('input');pc.type='checkbox';pc.checked=s.pinned;pl.appendChild(pc);pl.appendChild(el('span',null,'⭐ Pin to the top as Recommended'));b.appendChild(pl);
   b.appendChild(el('div','msg mute','Current customer price: KES '+s.price.toFixed(2)+' per 1000 (cost KES '+s.cost.toFixed(2)+')'));
   const er=el('div','msg err');b.appendChild(er);
   const a=el('div','acts');
-  const sv=el('button','btn sm','Save');sv.onclick=async()=>{const r=await api('/admin/api/services/override',{id:s.id,display_name:nm.value,note:nt.value,markup:mk.value,pinned:pc.checked});
+  const sv=el('button','btn sm','Save');sv.onclick=async()=>{const r=await api('/admin/api/services/override',{id:s.id,display_name:nm.value,note:nt.value,description:ds.value,markup:mk.value,pinned:pc.checked});
     if(!r.ok)return er.textContent=r.d.error||'Failed';$('#dm').classList.remove('open');toast('Saved');loadServices()};a.appendChild(sv);
   const rs=el('button','btn ghost sm','Reset to default');rs.onclick=async()=>{await api('/admin/api/services/override',{id:s.id,reset:true});$('#dm').classList.remove('open');toast('Reset');loadServices()};a.appendChild(rs);
   b.appendChild(a);$('#dm').classList.add('open');
@@ -281,7 +295,27 @@ async function saveHidden(){
 $('#sq').oninput=()=>{svShown=50;renderSv()};$('#smore').onclick=()=>{svShown+=50;renderSv()};
 
 let hiddenCache='';
+async function loadDomains(){
+  const {d}=await api('/admin/api/auth-domains');const box=$('#domList'),m=$('#domMsg');box.textContent='';m.textContent='';m.className='msg';
+  $('#domThis').dataset.site=d.site||'';
+  if(!d.configured){m.className='msg err';m.textContent='To manage domains here, add NEON_API_KEY in Vercel (Neon console, Account settings, API keys) and redeploy.';return}
+  if(d.error){m.className='msg err';m.textContent=d.error}
+  (d.domains||[]).forEach(x=>{const r=el('div');r.style.cssText='display:flex;justify-content:space-between;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)';
+    r.appendChild(el('span',null,x));const b=el('button','btn ghost sm','Remove');
+    b.onclick=async()=>{if(!confirm('Remove '+x+'? Sign-in will stop working on that address.'))return;const q=await api('/admin/api/auth-domains',{action:'remove',domain:x});if(!q.ok)return toast(q.d.error||'Failed');toast('Removed');loadDomains()};r.appendChild(b);box.appendChild(r)});
+}
+async function addDomain(v){const q=await api('/admin/api/auth-domains',{action:'add',domain:v});if(!q.ok)return toast(q.d.error||'Failed');toast('Added');$('#domNew').value='';loadDomains()}
+$('#domAdd').onclick=()=>addDomain($('#domNew').value.trim());
+$('#domThis').onclick=()=>{const s=$('#domThis').dataset.site;if(s)addDomain(s)};
+async function loadCustomers(){
+  const {d}=await api('/admin/api/customers?q='+encodeURIComponent($('#cuq').value.trim()));const tb=$('#curows');tb.textContent='';
+  $('#cuTotal').textContent=(d.total||0)+' customers';
+  (d.customers||[]).forEach(u=>{const tr=el('tr');[u.username+(u.verified?'':' (unverified)'),u.email,u.orders,u.last_seen?new Date(u.last_seen).toLocaleString([],{dateStyle:'short',timeStyle:'short'}):'—',new Date(u.created_at).toLocaleDateString()].forEach(v=>tr.appendChild(el('td',null,v)));tb.appendChild(tr)});
+  if(!(d.customers||[]).length){const tr=el('tr');const td=el('td','mute','No customers found');td.colSpan=5;tr.appendChild(td);tb.appendChild(tr)}
+}
+let cuT;$('#cuq').oninput=()=>{clearTimeout(cuT);cuT=setTimeout(loadCustomers,400)};
 async function loadSettings(){
+  loadDomains();
   const {d}=await api('/admin/api/settings');const s=d.settings;
   $('#mk').value=s.markup;$('#an').value=s.announcement;$('#ch').value=s.channel||'';$('#mt').checked=s.maintenance==='1';hiddenCache=s.hidden;
   let pm={};try{pm=JSON.parse(s.platform_markup||'{}')}catch(e){}

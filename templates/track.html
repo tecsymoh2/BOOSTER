@@ -90,7 +90,7 @@ function render(o){
   const cp=el('button','btn ghost sm','Copy link');cp.onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(location.origin+'/track/'+o.public_id).then(()=>{cp.textContent='Copied ✓'})};a.appendChild(cp);
   const hp=el('a','btn ghost sm','💬 Get help');hp.target='_blank';hp.rel='noopener';
   hp.href='https://wa.me/'+WA+'?text='+encodeURIComponent('Hi, I need help with order '+o.public_id+' ('+lab+').');a.appendChild(hp);
-  const ag=el('a','btn sm','Order again');ag.href='/#services';a.appendChild(ag);
+  const ag=el('a','btn sm','Order again');ag.href='/';a.appendChild(ag);
   c.appendChild(a);box.appendChild(c);
 }
 $('#go').onclick=()=>{const v=$('#tid').value.trim().toUpperCase();if(!v){$('#terr').textContent='Enter your Order ID.';return}load(v)};

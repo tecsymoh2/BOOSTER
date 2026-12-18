@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ p.name }} services: pay with M-Pesa | {{ site }}{% endblock %}
-{% block desc %}Buy {{ p.name }} {{ kinds }} with M-Pesa. {{ services|length }} services from KES {{ '%.0f'|format(min_price) }} per 1000. No sign-up, fast start and live order tracking.{% endblock %}
+{% block desc %}{% if gated %}Grow your {{ p.name }} with followers, likes, views and more. Create a free account to see services and prices, pay with M-Pesa and track every order live.{% else %}Buy {{ p.name }} {{ kinds }} with M-Pesa. {{ services|length }} services from KES {{ '%.0f'|format(min_price) }} per 1000. Fast start and live order tracking.{% endif %}{% endblock %}
 {% block head %}<link rel="canonical" href="{{ canonical }}">
 <meta property="og:url" content="{{ canonical }}">
 <script type="application/ld+json">{{ ld|tojson }}</script>{% endblock %}
@@ -12,6 +12,15 @@
   <p>{{ intro }}</p>
 </div></header>
 <main class="wrap">
+{% if gated %}
+<section class="section" style="padding-top:30px">
+  <div class="card center" style="max-width:560px;margin:0 auto 30px"><div class="big">🔒</div>
+    <h2 style="margin:0 0 6px">Create a free account to see {{ p.name }} services</h2>
+    <p class="mute">Sign in to view every {{ p.name }} service and its price, then pay with M-Pesa and track your order live.</p>
+    <div class="acts" style="justify-content:center"><a class="btn" href="/login?next={{ request.path }}#signup">Create free account</a><a class="btn ghost" href="/login?next={{ request.path }}">Sign in</a></div></div>
+  {% include "_offer.html" %}
+</section>
+{% else %}
 <section class="section" style="padding-top:30px">
   <div class="chips" id="chips">
     <button class="chip on" type="button" data-type="">All<i>{{ services|length }}</i></button>
@@ -25,6 +34,7 @@
         <div class="n">{{ s.title }}{% if s.pinned %} <span class="tag">⭐ Recommended</span>{% endif %}</div>
         {% if s.tags %}<div class="tags">{% for t in s.tags %}<span class="tg">{{ t }}</span>{% endfor %}</div>{% endif %}
         {% if s.note %}<div class="note">⏱ {{ s.note }}</div>{% endif %}
+        {% if s.desc or s.refill is not none or s.cancel %}<details class="dets2"><summary>ℹ️ Details</summary><div class="dets">{% if s.desc %}{{ s.desc }}<br>{% endif %}{% if s.refill is true %}♻️ Refill available<br>{% elif s.refill is false %}No refill<br>{% endif %}{% if s.cancel %}Cancel supported{% endif %}</div></details>{% endif %}
         <div class="m"><span class="tag">{{ s.type }}</span><span>Min {{ '{:,}'.format(s.min) }} · Max {{ '{:,}'.format(s.max) }}</span></div>
       </div>
       <div style="display:flex;gap:12px;align-items:center"><div class="p">KES {{ '%.2f'|format(s.price) }}<small>per 1000</small></div><button class="btn sm" type="button">Order</button></div>
@@ -33,28 +43,29 @@
   </div>
   <div id="none" class="center mute" style="display:none">No services match your filter.</div>
 </section>
+{% endif %}
 <section class="section">
   <h2>{{ p.name }} questions</h2><p class="sub">Quick answers before you order.</p>
-  <details><summary>How do I pay for {{ p.name }} services?</summary><p>Pick a service, paste your public link and confirm the M-Pesa STK prompt on your phone. No account or sign-up is needed.</p></details>
+  <details><summary>How do I pay for {{ p.name }} services?</summary><p>Pick a service, paste your public link and confirm the M-Pesa STK prompt on your phone. A free account lets you see prices and keeps your orders together.</p></details>
   <details><summary>Do you need my {{ p.name }} password?</summary><p>Never. We only need a public link to your profile or post.</p></details>
   <details><summary>How fast does delivery start?</summary><p>Most orders start within minutes of payment. Speeds vary by service and are shown on each card where available. You can follow progress on the Track order page.</p></details>
   <details><summary>What if something goes wrong?</summary><p>Tap the chat button and send us your Order ID. We will fix it or refund the undelivered part. See our <a href="/terms">Terms</a>.</p></details>
 </section>
 </main>
 {% include "_footer.html" %}
-{% include "_order.html" %}
+{% if not gated %}{% include "_order.html" %}{% endif %}
 {% endblock %}
 {% block scripts %}
-{% include "_order_js.html" %}
+{% if not gated %}{% include "_order_js.html" %}{% endif %}
 <script>
 const SV={{ services|tojson }};
 let ty='';
 const cards=[...document.querySelectorAll('.svc')];
-cards.forEach(c=>c.onclick=()=>{const s=SV.find(x=>x.id===c.dataset.id);if(s)openOrder(s)});
+cards.forEach(c=>c.onclick=ev=>{if(ev.target.closest('details'))return;const s=SV.find(x=>x.id===c.dataset.id);if(s)openOrder(s)});
 function filt(){const q=$('#q').value.toLowerCase().trim();let n=0;
   cards.forEach(c=>{const ok=(!ty||c.dataset.type===ty)&&(!q||c.dataset.name.includes(q));c.style.display=ok?'':'none';if(ok)n++});
   $('#none').style.display=n?'none':'block'}
 document.querySelectorAll('#chips .chip').forEach(b=>b.onclick=()=>{ty=b.dataset.type;document.querySelectorAll('#chips .chip').forEach(x=>x.classList.toggle('on',x===b));filt()});
-$('#q').oninput=filt;
+if($('#q'))$('#q').oninput=filt;
 </script>
 {% endblock %}
